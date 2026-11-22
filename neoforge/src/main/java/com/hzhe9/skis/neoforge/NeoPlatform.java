@@ -9,7 +9,10 @@ import net.neoforged.fml.loading.FMLEnvironment;
 public final class NeoPlatform implements SkiPlatform {
 	@Override
 	public boolean isModLoaded(String modId) {
-		return ModList.get().isLoaded(modId);
+		ModList list = ModList.get();
+		// mixin 配置插件（SkisVividMoveMixinPlugin）在 Mixin 解析配置阶段就会被问到，
+		// 那时 FML 的 ModList 还没建好（ModList.get() == null）——当成「没装」，等目标类真正要应用时再问一次。
+		return list != null && list.isLoaded(modId);
 	}
 
 	@Override
