@@ -1,0 +1,66 @@
+plugins {
+	id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+repositories {
+	// maven.neoforged.net is unreachable here (poisoned DNS): BMCLAPI mirrors it.
+	maven {
+		name = 'BMCLAPI'
+		url = 'https://bmclapi2.bangbang93.com/maven'
+	}
+	mavenCentral()
+}
+
+// Same sources as ../fabric, plus the client-side code (a NeoForge jar is one
+// jar for both sides; client classes simply never load on a dedicated server).
+sourceSets {
+	main {
+		java.srcDirs = ['src/main/java', '../shared/main/java', '../shared/client/java']
+		resources.srcDirs = ['src/main/resources', '../shared/main/resources']
+	}
+}
+
+neoForge {
+	version = "${project.neoforge_version}"
+
+	mods {
+		"skis" {
+			sourceSet sourceSets.main
+		}
+	}
+
+	runs {
+		client {
+			client()
+		}
+		server {
+			server()
+		}
+	}
+}
+
+version = "${project.mod_version}-${project.minecraft_version}-neoforge"
+base {
+	archivesName = 'skis'
+}
+
+processResources {
+	def version = project.mod_version
+	inputs.property "version", version
+
+	filesMatching("META-INF/neoforge.mods.toml") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(25)
+	}
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}

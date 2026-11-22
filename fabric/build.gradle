@@ -1,0 +1,71 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"skis" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+// The mod's own code lives in ../shared: the same files are compiled here
+// against Loom's Minecraft and by ../neoforge against the NeoForge one.
+sourceSets {
+	main {
+		java.srcDirs = ['src/main/java', '../shared/main/java']
+		resources.srcDirs = ['src/main/resources', '../shared/main/resources']
+	}
+	client {
+		java.srcDirs = ['src/client/java', '../shared/client/java']
+		resources.srcDirs = ['src/client/resources', '../shared/client/resources']
+	}
+}
+
+dependencies {
+	// To change the versions see the root gradle.properties
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// Fabric API. This is technically optional, but you probably want it anyway.
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+version = "${project.mod_version}-${project.minecraft_version}-fabric"
+base {
+	archivesName = 'skis'
+}
+
+processResources {
+	def version = project.mod_version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}
+
+java {
+	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
+	// if it is present.
+	// If you remove this line, sources will not be generated.
+	withSourcesJar()
+
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+	// 文件名保持和 1.1 已发布版一致（LICENSE_skis-mod），换构建布局不改产物字节
+	from(rootProject.file("LICENSE")) {
+		rename { "${it}_skis-mod" }
+	}
+}
