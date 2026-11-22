@@ -71,7 +71,7 @@ public final class GlideSounds {
 			silence();   // 暂停时立刻收声（原因见 silence 的注释）
 			return;
 		}
-		Vec3 camera = client.gameRenderer.mainCamera().position();
+		Vec3 camera = client.gameRenderer.getMainCamera().getPosition();
 		for (Player player : level.players()) {
 			int id = player.getId();
 			if (player.distanceToSqr(camera) > CULL_DISTANCE_SQR) {

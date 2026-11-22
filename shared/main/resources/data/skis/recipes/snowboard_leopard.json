@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "skis:snowboard",
+    "minecraft:leather",
+    "minecraft:ink_sac"
+  ],
+  "result": {
+    "item": "skis:snowboard",
+    "nbt": "{CustomModelData:5}"
+  }
+}

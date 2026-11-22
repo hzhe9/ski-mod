@@ -2,7 +2,7 @@ package com.hzhe9.skis;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.player.Input;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -57,7 +57,7 @@ public final class GlideSteering {
 		if (!player.onGround()) {
 			return null;
 		}
-		Input input = player.getLastClientInput();
+		SkiKeys input = PlayerInput.get(player);
 		if (input == null) {
 			return null;
 		}

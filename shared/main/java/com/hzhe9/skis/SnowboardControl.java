@@ -7,7 +7,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Input;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -180,7 +180,7 @@ public final class SnowboardControl {
 	 * <p>符号来自 {@link #headSide}（＝ {@code -boardSide}）：<b>往身体左侧滑 → 头正对左边</b>、
 	 * 往右滑 → 正对右边，换边时经正前方（0°）平滑扭过去（{@link #tickHead} 的比例 0.45 ＋ 单步
 	 * 9°/tick，180° 大约 20 tick ≈ 1 s）。幅度本身<b>不再随 W / S 变</b> —— 旧的三档常量
-	 * （75 / 前倾 135 / 后倾 60）与 {@code headMagnitude(Input)} 都已删除：用户的口径是「一个一直在看
+	 * （75 / 前倾 135 / 后倾 60）与 {@code headMagnitude(SkiKeys)} 都已删除：用户的口径是「一个一直在看
 	 * 左边的人，按 W / S 前后倾时脸不该往外甩 / 往回摆」，所以只留「随滑行方向左右」这一条。
 	 *
 	 * <p>它走的是越肩那条路（{@link #tickHead} → {@link #headOffset}），<b>不经过</b>
@@ -696,7 +696,7 @@ public final class SnowboardControl {
 	 *
 	 * <p>幅度不在这里（{@link #SNOWBOARD_HEAD_DEGREES} 固定 90°）—— 本方法只给 ±1。
 	 */
-	private static int headSide(Entity entity, Input input) {
+	private static int headSide(Entity entity, SkiKeys input) {
 		return -boardSide(entity, input);
 	}
 
@@ -719,7 +719,7 @@ public final class SnowboardControl {
 	 * （{@link #headSide}）读的是同一个符号，这道滞后正是它不会每 tick 反 180° 的原因。
 	 * 侧向分量只用于<b>初始化</b>，过零不再改判。
 	 */
-	public static int boardSide(Entity entity, Input input) {
+	public static int boardSide(Entity entity, SkiKeys input) {
 		int entityId = entity.getId();
 		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
 		Vec3 motion = entity.getDeltaMovement();
@@ -764,7 +764,7 @@ public final class SnowboardControl {
 	 *
 	 * @param input 本 tick 的按键（只用于 {@link #headSide} 里「速度给不出方向时看 A / D」那一步）；可为 {@code null}
 	 */
-	public static void tickHead(Entity entity, Input input) {
+	public static void tickHead(Entity entity, SkiKeys input) {
 		int entityId = entity.getId();
 		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
 		IdMap<Float> offsets = table(HEAD_OFFSET_CLIENT, HEAD_OFFSET_SERVER, clientSide);
@@ -896,7 +896,7 @@ public final class SnowboardControl {
 	 * <p>转向期间用 {@link #CARVE_MOMENTUM_DECAY}（现值 {@code 1.0} ＝ 零损失）托住动量，而且反向侧压算「换刃」不算刹车
 	 * （见 {@link SkiGlide} 里的动量处理），否则刚起弯那一下速度会被原版摩擦吃掉一大截。
 	 */
-	public static boolean isCarving(int entityId, Input input, double speed) {
+	public static boolean isCarving(int entityId, SkiKeys input, double speed) {
 		if (SkiAir.isStunned(entityId)) {
 			return false;   // 硬着陆失控期间压刃 / carve 整段跳过（转向入口统一在这里跳闸）
 		}
@@ -961,7 +961,7 @@ public final class SnowboardControl {
 	 */
 	public static void guardCarveSpeed(ServerPlayer player) {
 		int entityId = player.getId();
-		Input keys = player.getLastClientInput();
+		SkiKeys keys = PlayerInput.get(player);
 		Vec3 motion = player.getDeltaMovement();
 		double speed = motion.horizontalDistance();
 		// 只在服务端跑（SkiGlide）—— 固定取服务端那张表；这两张表不属于翻倍清单（单机里也只有一次写入）
@@ -1102,7 +1102,7 @@ public final class SnowboardControl {
 	 * <p><b>为什么上限是 45°</b>：残差最多 180°，单步必须 &lt; 90° 才能保证走短弧；45° 同时远大于实际可能的
 	 * 步长（身体转角上限 24.0），所以正常滑行永远碰不到它，纯粹是兜底。
 	 */
-	public static void alignCarveHeading(Entity entity, Input keys) {
+	public static void alignCarveHeading(Entity entity, SkiKeys keys) {
 		int entityId = entity.getId();
 		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
 		if (!isSnowboard(entity) || SkiAir.isStunned(entityId)) {
@@ -1187,7 +1187,7 @@ public final class SnowboardControl {
 	 *
 	 * @return 本 tick 转过的角度（0 表示没在 carve）
 	 */
-	public static float applyCarve(Entity entity, Input input, double speed) {
+	public static float applyCarve(Entity entity, SkiKeys input, double speed) {
 		int entityId = entity.getId();
 		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
 		IdMap<Float> turnStep = table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide);
@@ -1257,7 +1257,7 @@ public final class SnowboardControl {
 	 * 所以先除回去还原真正用于位移的 {@code vTravel}：不还原的话雪面（摩擦 0.6 → 0.546）上算出来的
 	 * 角速度只有该有的 55%，转弯半径会凭空大近一倍。
 	 *
-	 * <p>还原用的摩擦：{@code entity.level().getBlockState(entity.getBlockPosBelowThatAffectsMyMovement())}
+	 * <p>还原用的摩擦：{@code entity.level().getBlockState(entity.getOnPos())}
 	 * 的 {@code getBlock().getFriction()}（雪 0.6、冰 0.98、石头 0.6、灵魂沙 0.6）。算出来的 factor
 	 * 不在 (0, 1] 就认为拿不到方块摩擦，退回用原始 speed（宁可角速度偏小，也不要除出个爆表值）。
 	 *
@@ -1270,7 +1270,7 @@ public final class SnowboardControl {
 	private static double turnDegreesPerTick(Entity entity, double speed) {
 		double factor = 0.91D;
 		if (entity.onGround()) {
-			var below = entity.level().getBlockState(entity.getBlockPosBelowThatAffectsMyMovement());
+			var below = entity.level().getBlockState(entity.getOnPos());
 			factor = below.getBlock().getFriction() * 0.91D;
 		}
 		double vTravel = factor > 0.0D && factor <= 1.0D ? speed / factor : speed;
@@ -1298,7 +1298,7 @@ public final class SnowboardControl {
 	 *
 	 * @param horizontal 当前水平速度（非零，调用方已判）
 	 */
-	private static double veerStep(Entity entity, int entityId, boolean clientSide, Input input, Vec3 horizontal) {
+	private static double veerStep(Entity entity, int entityId, boolean clientSide, SkiKeys input, Vec3 horizontal) {
 		IdMap<Float> steps = table(VEER_STEP_CLIENT, VEER_STEP_SERVER, clientSide);
 		IdMap<Integer> signatures = table(VEER_KEYS_CLIENT, VEER_KEYS_SERVER, clientSide);
 		int signature = keySignature(input);
@@ -1330,7 +1330,7 @@ public final class SnowboardControl {
 	 * 按键组合的签名（W / S / A / D 各一位）：{@link #veerStep} 用它判断「锁存作废了没有」。
 	 * 只要按下的键组合变了（换键、松开再按、加 / 减侧压）就重新按当时的几何锁存一次。
 	 */
-	private static int keySignature(Input input) {
+	private static int keySignature(SkiKeys input) {
 		if (input == null) {
 			return 0;
 		}
@@ -1372,7 +1372,7 @@ public final class SnowboardControl {
 	}
 
 	/** 玩家当前按的左右：+1 = 身体左侧，-1 = 身体右侧，0 = 没按。 */
-	public static double sideSign(Input input) {
+	public static double sideSign(SkiKeys input) {
 		if (input == null) {
 			return 0.0D;
 		}

@@ -27,8 +27,8 @@ public abstract class LocalPlayerJumpMixin {
 	@Inject(method = "aiStep", at = @At("HEAD"))
 	private void skis$jumpBeforeTravel(CallbackInfo ci) {
 		LocalPlayer self = (LocalPlayer) (Object) this;
-		// 26.2 的 input / keyPresses 永不为 null（ClientInput 构造把 keyPresses 初始化成 Input.EMPTY）
-		boolean holdingJump = self.input.keyPresses.jump();
+		// 1.20.1 的 LocalPlayer.input 是公开字段（jumping = 空格），永不为 null
+		boolean holdingJump = self.input != null && self.input.jumping;
 		SkiAir.tryJump(self, SkiAir.tuning(self), holdingJump, self.onGround());
 	}
 }

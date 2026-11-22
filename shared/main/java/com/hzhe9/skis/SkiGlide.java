@@ -8,9 +8,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.player.Input;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -100,10 +99,6 @@ public final class SkiGlide {
 	 * 而不是每 tick 覆盖）。脱板时把记下来的原值写回去，而不是写死 0.6 / 默认值 —— 见 {@link #enterSkiAttributes}。
 	 */
 	private static final IdMap<Double> PRE_STEP_HEIGHT = new IdMap<>();
-	/** 玩家实体 id → <b>进入穿板状态前</b> {@code GRAVITY} 的 base 值（脱板还原用）。 */
-	private static final IdMap<Double> PRE_GRAVITY = new IdMap<>();
-	/** 玩家实体 id → 上一次真正写进 {@code GRAVITY} 的 base 值（值没变就不重写，避免抹掉别人的修改）。 */
-	private static final IdMap<Double> APPLIED_GRAVITY = new IdMap<>();
 
 	private SkiGlide() {
 	}
@@ -125,7 +120,7 @@ public final class SkiGlide {
 				continue;   // 没穿板 / 创造飞行 / 载具上：原版跳跃（或不跳）不管
 			}
 			// 服务端读不到「本 tick 有没有按住空格」，只能用客户端同步上来的上一份输入
-			Input input = player.getLastClientInput();
+			SkiKeys input = PlayerInput.get(player);
 			SkiAir.tryJump(player, SkiAir.tuning(player), input != null && input.jump(), player.onGround());
 		}
 	}
@@ -180,7 +175,7 @@ public final class SkiGlide {
 			// 不需要在 carve 里，也没有入弯基准这种状态）。
 			// 客户端（SkisClient，只对本机玩家）跑的是同一个方法：位置是客户端权威，
 			// 客户端歪掉的方向只能由客户端自己掰回来。
-			SnowboardControl.alignCarveHeading(player, player.getLastClientInput());
+			SnowboardControl.alignCarveHeading(player, PlayerInput.get(player));
 		} else {
 			// 双板：整 tick 最后一个写速度的点 —— 转向期间速度方向由「入弯方向角 + 身体累计转角」推导，
 			// 模型转多少、速度方向就转多少（上面 alignVelocity 是 9°/tick 限幅，空中 / 按 S 不跑）。
@@ -203,7 +198,7 @@ public final class SkiGlide {
 	private static void tickSkis(ServerPlayer player) {
 		// ——— 双板：A / D 转身体（4.0°/tick）；W 再朝视角方向补 4.8°/tick。视角一律不动 ———
 		AlpineSkiControl.ensureLocked(player.getId(), player.getYRot(), false);
-		Input input = player.getLastClientInput();
+		SkiKeys input = PlayerInput.get(player);
 		double side = SnowboardControl.sideSign(input);
 		if (side != 0.0D) {
 			AlpineSkiControl.turnBody(player.getId(), player.getYRot(), side, false);
@@ -282,17 +277,10 @@ public final class SkiGlide {
 	 */
 	private static void enterSkiAttributes(ServerPlayer player) {
 		Integer id = player.getId();
-		AttributeInstance step = player.getAttribute(Attributes.STEP_HEIGHT);
-		if (step != null) {
-			// putIfAbsent 返回 null ＝ 这一段刚进来：这时才记原值 + 写一次台阶高度。
-			// 之后每 tick 都会调到这里，但那两次写入都跳过了（否则还是「每 tick 覆盖式写属性」）。
-			if (PRE_STEP_HEIGHT.putIfAbsent(id, step.getBaseValue()) == null) {
-				step.setBaseValue(SKI_STEP_HEIGHT);
-			}
-		}
-		AttributeInstance gravity = player.getAttribute(Attributes.GRAVITY);
-		if (gravity != null) {
-			PRE_GRAVITY.putIfAbsent(id, gravity.getBaseValue());
+		// 1.20.1 没有 STEP_HEIGHT / GRAVITY 属性：台阶高度走 setMaxUpStep（记原值，脱板写回），
+		// 重力没有等价物，改由 applyGravity 每 tick 补一份额外下坠。
+		if (PRE_STEP_HEIGHT.putIfAbsent(id, (double) player.maxUpStep()) == null) {
+			player.setMaxUpStep((float) SKI_STEP_HEIGHT);
 		}
 	}
 
@@ -303,22 +291,10 @@ public final class SkiGlide {
 	 * {@code setBaseValue} 一次。{@link #APPLIED_GRAVITY} 一并清掉，下一段穿板重新按档写。
 	 */
 	private static void exitSkiAttributes(ServerPlayer player) {
-		Integer id = player.getId();
-		Double previousStep = PRE_STEP_HEIGHT.remove(id);
+		Double previousStep = PRE_STEP_HEIGHT.remove(player.getId());
 		if (previousStep != null) {
-			AttributeInstance step = player.getAttribute(Attributes.STEP_HEIGHT);
-			if (step != null) {
-				step.setBaseValue(previousStep);
-			}
+			player.setMaxUpStep(previousStep.floatValue());
 		}
-		Double previousGravity = PRE_GRAVITY.remove(id);
-		if (previousGravity != null) {
-			AttributeInstance gravity = player.getAttribute(Attributes.GRAVITY);
-			if (gravity != null) {
-				gravity.setBaseValue(previousGravity);
-			}
-		}
-		APPLIED_GRAVITY.remove(id);
 	}
 
 	/**
@@ -341,23 +317,19 @@ public final class SkiGlide {
 	 * 已回退到这条重力方案 —— 别再自作主张加贴地控制。）
 	 */
 	private static void applyGravity(ServerPlayer player) {
-		AttributeInstance attribute = player.getAttribute(Attributes.GRAVITY);
-		if (attribute == null) {
-			return;
-		}
 		boolean board = SnowboardControl.isSnowboard(player);
 		boolean grounded = player.onGround();
 		// 贴地 → 该板的 GRAVITY_MULTIPLIER；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.9）
 		double multiplier = grounded
 				? (board ? SnowboardControl.gravityMultiplier() : AlpineSkiControl.gravityMultiplier())
 				: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier());
-		double value = Attributes.GRAVITY.value().getDefaultValue() * multiplier;
-		Double applied = APPLIED_GRAVITY.get(player.getId());
-		if (applied != null && applied == value) {
-			return;   // 档位没变（也没换板）：值已经是这个，不必再覆盖一遍
+		// 原版每 tick 的重力增量是 0.08：multiplier 与 1 的差按这个基数折算成一份额外速度
+		double extra = 0.08D * (multiplier - 1.0D);
+		if (extra == 0.0D) {
+			return;
 		}
-		attribute.setBaseValue(value);
-		APPLIED_GRAVITY.put(player.getId(), value);
+		Vec3 motion = player.getDeltaMovement();
+		player.setDeltaMovement(motion.x, motion.y - extra, motion.z);
 	}
 
 	/**
@@ -415,7 +387,7 @@ public final class SkiGlide {
 		}
 
 		double momentum = MOMENTUM.getOrDefault(id, 0.0D);
-		Input keys = player.getLastClientInput();
+		SkiKeys keys = PlayerInput.get(player);
 		boolean board = SnowboardControl.isSnowboard(player);   // true ＝ 单板
 		// 「这一 tick 在不在 carve」只算一次：分支里用它挑衰减常数，下面的撞墙减速也用它（见 A-3）。
 		// 判据与 applyCarve / guardCarveSpeed 完全同源（SnowboardControl.isCarving），不在这里另写一份。
@@ -475,7 +447,7 @@ public final class SkiGlide {
 	 *                见那里的 A-3；这里不再重复调 {@link SnowboardControl#isCarving}，两处判定必须逐位一致）
 	 */
 	private static Double applyMomentumSnowboard(ServerPlayer player, Integer id, Vec3 motion, double speed,
-			Input keys, boolean carving) {
+			SkiKeys keys, boolean carving) {
 		// ——— 单板 ———
 		double side = SnowboardControl.sideSign(keys);
 		// 正在转向（压着刃）时，反向侧压是「换刃转向」而不是刹车 ——
@@ -503,7 +475,7 @@ public final class SkiGlide {
 
 	/** 双板分支：按 S 刹车 / 落地对齐，返回本 tick 的动量衰减；刹车那一 tick 已经结算时为 {@code null}。 */
 	private static Double applyMomentumSkis(ServerPlayer player, Integer id, Vec3 motion, double speed,
-			double momentum, Input keys) {
+			double momentum, SkiKeys keys) {
 		// ——— 双板 ———
 		// 按 S 且还在往前滑 ＝ 刹车：动量与速度一起按 BRAKE_DECAY 衰减，方向不翻。
 		// （以前的写法把 S 也当成「想往后走」，于是高速按 S 只会把速度方向拨反，一点没减下来。）
@@ -539,7 +511,7 @@ public final class SkiGlide {
 	private static void carve(ServerPlayer player) {
 		// 注意：腾空时也允许「转」——但只转身体 / 模型（BODY_YAW 照常推进），速度方向一点不动，
 		// 落地后由 alignCarveHeading 朝板轴追（与双板同一条口径：空中改速度方向会把人拽偏）。
-		Input input = player.getLastClientInput();
+		SkiKeys input = PlayerInput.get(player);
 		double speed = player.getDeltaMovement().horizontalDistance();
 		if (SnowboardControl.applyCarve(player, input, speed) == 0.0F) {
 			return;
@@ -581,7 +553,7 @@ public final class SkiGlide {
 			if (horizontal.lengthSqr() > MIN_MOTION_SQR) {
 				return horizontal.normalize();        // 沿当前速度方向：不投影到身体横轴、不跟随朝向
 			}
-			double side = SnowboardControl.sideSign(player.getLastClientInput());
+			double side = SnowboardControl.sideSign(PlayerInput.get(player));
 			return side == 0.0D ? null : SnowboardControl.sideLocked(player.getId(), player.getYRot(), side, false);
 		}
 
@@ -678,7 +650,5 @@ public final class SkiGlide {
 	private static void forgetPlayer(int id) {
 		forgetPhysics(id);
 		PRE_STEP_HEIGHT.remove(id);
-		PRE_GRAVITY.remove(id);
-		APPLIED_GRAVITY.remove(id);
 	}
 }

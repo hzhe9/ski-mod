@@ -2,6 +2,8 @@ package com.hzhe9.skis.mixin.client;
 
 import com.hzhe9.skis.SnowboardControl;
 import net.minecraft.client.Camera;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -71,8 +73,8 @@ public abstract class CameraTiltMixin {
 	 * 每帧的入口：{@code Camera#alignWithEntity} 是摆放相机位置的那次调用（两个 setPosition 重载都在它里面），
 	 * 所以在这里算一次，下面四个注入点读同一份结果。
 	 */
-	@Inject(method = "alignWithEntity", at = @At("HEAD"))
-	private void skis$primeEyeOffset(float partialTick, CallbackInfo ci) {
+	@Inject(method = "setup", at = @At("HEAD"))
+	private void skis$primeEyeOffset(BlockGetter level, Entity entity, boolean detached, boolean thirdPersonReverse, float partialTick, CallbackInfo ci) {
 		this.skis$eyeOffset(partialTick);
 	}
 
@@ -104,7 +106,7 @@ public abstract class CameraTiltMixin {
 
 	// —— 普通分支（第一人称 / 第三人称）：setPosition(double, double, double) ——
 	@ModifyArg(
-			method = "alignWithEntity",
+			method = "setup",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(DDD)V"),
 			index = 0
 	)
@@ -113,7 +115,7 @@ public abstract class CameraTiltMixin {
 	}
 
 	@ModifyArg(
-			method = "alignWithEntity",
+			method = "setup",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(DDD)V"),
 			index = 1
 	)
@@ -122,7 +124,7 @@ public abstract class CameraTiltMixin {
 	}
 
 	@ModifyArg(
-			method = "alignWithEntity",
+			method = "setup",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(DDD)V"),
 			index = 2
 	)
@@ -132,7 +134,7 @@ public abstract class CameraTiltMixin {
 
 	// —— 骑矿车分支：setPosition(Vec3) ——
 	@ModifyArg(
-			method = "alignWithEntity",
+			method = "setup",
 			at = @At(
 					value = "INVOKE",
 					target = "Lnet/minecraft/client/Camera;setPosition(Lnet/minecraft/world/phys/Vec3;)V"

@@ -3,5 +3,37 @@
   "textures": {
     "tex": "skis:item/snowboard",
     "particle": "skis:item/snowboard"
-  }
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "custom_model_data": 1
+      },
+      "model": "skis:item/snowboard_graphite"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 2
+      },
+      "model": "skis:item/snowboard_topo"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 3
+      },
+      "model": "skis:item/snowboard_brushed"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 4
+      },
+      "model": "skis:item/snowboard_neon"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 5
+      },
+      "model": "skis:item/snowboard_leopard"
+    }
+  ]
 }

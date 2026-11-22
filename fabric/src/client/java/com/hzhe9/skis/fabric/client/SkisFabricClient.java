@@ -3,39 +3,41 @@ package com.hzhe9.skis.fabric.client;
 import com.hzhe9.skis.client.BoardArmorRenderer;
 import com.hzhe9.skis.client.SkisClient;
 import com.hzhe9.skis.platform.SkiPlatforms;
-import com.mojang.blaze3d.vertex.PoseStack;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.ArmorRenderer;
-import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Fabric 客户端入口：接 tick / 连服事件、登记模型层与脚部外观渲染器，并把发包通道交给共享代码。
+ * Fabric 客户端入口（1.20.1）：tick / 连服、模型层、脚部外观、发包通道。
  *
- * <p>共享代码不引用 {@code ClientPlayNetworking}（客户端专用类，进了主源码集会让专用服务端崩），
- * 所以由这里装一个 {@link SkiPlatforms.ClientLink}。
+ * <p>1.20.1 的 {@code ArmorRenderer} 是「矩阵 + 顶点缓冲」的即时渲染，
+ * 与 26.2 的提交队列完全不同，所以脚部外观在这里适配一层。
  */
 public class SkisFabricClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		SkiPlatforms.setClientLink(new SkiPlatforms.ClientLink() {
 			@Override
-			public void send(CustomPacketPayload payload) {
-				ClientPlayNetworking.send(payload);
+			public void send(ResourceLocation channel, FriendlyByteBuf buf) {
+				ClientPlayNetworking.send(channel, buf);
 			}
 
 			@Override
-			public boolean canSend(CustomPacketPayload.Type<?> type) {
-				return ClientPlayNetworking.canSend(type);
+			public boolean canSend(ResourceLocation channel) {
+				return ClientPlayNetworking.canSend(channel);
 			}
 		});
 
@@ -44,24 +46,33 @@ public class SkisFabricClient implements ClientModInitializer {
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> SkisClient.onClientJoin(client));
 		ClientTickEvents.END_CLIENT_TICK.register(SkisClient::clientTick);
 
-		// 脚上的板：模型层 + 脚部外观渲染器（两块板只有参数不同，装配单在共享代码里）
 		for (SkisClient.BoardSpec spec : SkisClient.boardSpecs()) {
-			ModelLayerRegistry.registerModelLayer(spec.layer(), spec.layerDefinition()::get);
-			ArmorRenderer.register(
-					context -> new BoardArmorAdapter(new BoardArmorRenderer(
-							spec.modelFactory().apply(context.bakeLayer(spec.layer())),
-							spec.texture(), spec.itemModelPrefix(), spec.textureBase())),
-					spec.item());
+			EntityModelLayerRegistry.registerModelLayer(spec.layer(), spec.layerDefinition()::get);
+			ArmorRenderer.register(new BoardArmorAdapter(spec), spec.item());
 		}
 	}
 
-	/** Fabric 的 {@code ArmorRenderer} 适配：把调用转给共享的 {@link BoardArmorRenderer}。 */
-	private record BoardArmorAdapter(BoardArmorRenderer delegate) implements ArmorRenderer {
+	/** 把共享的 {@link BoardArmorRenderer} 适配成 1.20.1 的 {@code ArmorRenderer}（模型按需烘焙并缓存）。 */
+	private static final class BoardArmorAdapter implements ArmorRenderer {
+		private final SkisClient.BoardSpec spec;
+		private BoardArmorRenderer renderer;
+
+		private BoardArmorAdapter(SkisClient.BoardSpec spec) {
+			this.spec = spec;
+		}
+
 		@Override
-		public void render(PoseStack poseStack, SubmitNodeCollector collector, ItemStack itemStack,
-				HumanoidRenderState state, EquipmentSlot slot, int lightCoords,
-				HumanoidModel<HumanoidRenderState> humanoidModel) {
-			this.delegate.render(poseStack, collector, itemStack, state, slot, lightCoords, humanoidModel);
+		public void render(PoseStack matrices, MultiBufferSource vertexConsumers, ItemStack stack,
+				LivingEntity entity, EquipmentSlot slot, int light, HumanoidModel<LivingEntity> contextModel) {
+			if (slot != EquipmentSlot.FEET) {
+				return;
+			}
+			if (this.renderer == null) {
+				this.renderer = new BoardArmorRenderer(
+						this.spec.modelFactory().apply(Minecraft.getInstance().getEntityModels().bakeLayer(this.spec.layer())),
+						this.spec.texture(), this.spec.textureBase());
+			}
+			this.renderer.render(matrices, vertexConsumers, stack, entity, slot, light);
 		}
 	}
 }

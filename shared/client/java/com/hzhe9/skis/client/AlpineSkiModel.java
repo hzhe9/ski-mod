@@ -9,9 +9,8 @@ import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
 
 /**
  * <b>双板专属</b>的外形：脚上真正看得见的滑雪装备 —— 雪鞋（包住小腿下段）+ 板身 + 上翘板头。
@@ -33,9 +32,9 @@ import net.minecraft.resources.Identifier;
  */
 public class AlpineSkiModel extends BoardModel {
 	public static final ModelLayerLocation LAYER =
-			new ModelLayerLocation(Identifier.fromNamespaceAndPath(SkisMod.MOD_ID, "ski_board"), "main");
-	public static final Identifier TEXTURE =
-			Identifier.fromNamespaceAndPath(SkisMod.MOD_ID, "textures/entity/ski_board.png");
+			new ModelLayerLocation(new ResourceLocation(SkisMod.MOD_ID, "ski_board"), "main");
+	public static final ResourceLocation TEXTURE =
+			new ResourceLocation(SkisMod.MOD_ID, "textures/entity/ski_board.png");
 
 	/**
 	 * 髋的高度（模型 y=12）：玩家模型的腿枢轴、也是这里 {@code ski_<side>} 组的枢轴 ——
@@ -77,17 +76,21 @@ public class AlpineSkiModel extends BoardModel {
 	 * <p>门与 {@code HumanoidModelMixin} 的腿段一致：不是 avatar（无 id）/ 游泳 / 鞘翅 / 骑乘 / 蹲行时
 	 * 一律写 0（模型实例被所有渲染对象共用，必须两个方向都写到底）。
 	 */
-	@Override
-	public void setupAnim(HumanoidRenderState state) {
-		int entityId = state instanceof AvatarRenderState avatar ? avatar.id : -1;
-		boolean stance = !state.isVisuallySwimming && !state.isFallFlying && !state.isPassenger;
-		if (entityId < 0 || !stance || state.isCrouching) {
+	/**
+	 * 渲染前摆姿势：1.20.1 的 {@code Model} 没有 {@code setupAnim}（那是 {@code HumanoidModel} 自己的），
+	 * 而这里是独立提交的板模型，所以由 {@code BoardArmorRenderer} 在 {@code renderToBuffer} 之前调一次。
+	 *
+	 * <p>1.20.1 是即时渲染，不像 26.2 那样把模型排进队列，因此在这里按实体现算不会有「拿到别人姿势」的问题。
+	 */
+	public void applyStance(LivingEntity entity) {
+		boolean stance = !entity.isVisuallySwimming() && !entity.isFallFlying() && !entity.isPassenger();
+		if (!stance || entity.isCrouching()) {
 			setLegTilt(0.0F, 0.0F);
 			return;
 		}
 		setLegTilt(
-				AlpineSkiControl.legTiltRadians(entityId, true),
-				AlpineSkiControl.legTiltRadians(entityId, false));
+				AlpineSkiControl.legTiltRadians(entity.getId(), true),
+				AlpineSkiControl.legTiltRadians(entity.getId(), false));
 	}
 
 	/**

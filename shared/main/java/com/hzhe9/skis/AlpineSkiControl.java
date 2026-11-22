@@ -4,7 +4,7 @@ import com.hzhe9.skis.util.IdMap;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.player.Input;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -674,7 +674,7 @@ public final class AlpineSkiControl {
 	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向。</li>
 	 * </ol>
 	 */
-	public static boolean shouldAlignOnGround(ServerPlayer player, Input input) {
+	public static boolean shouldAlignOnGround(ServerPlayer player, SkiKeys input) {
 		if (SkiAir.isStunned(player.getId())) {
 			return false;   // 硬着陆失控：落地对齐也跳闸（不另开写速度的点）
 		}

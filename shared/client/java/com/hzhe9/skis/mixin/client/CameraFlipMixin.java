@@ -3,6 +3,7 @@ package com.hzhe9.skis.mixin.client;
 import com.hzhe9.skis.SkiAir;
 import com.hzhe9.skis.SkisMod;
 import net.minecraft.client.Camera;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -72,13 +73,13 @@ public abstract class CameraFlipMixin {
 	@Shadow
 	public abstract float yRot();
 
-	@Inject(method = "alignWithEntity(F)V", at = @At("TAIL"))
-	private void skis$flipFirstPersonCamera(float partialTick, CallbackInfo ci) {
+	@Inject(method = "setup(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/world/entity/Entity;ZZF)V", at = @At("TAIL"))
+	private void skis$flipFirstPersonCamera(BlockGetter level, Entity entity, boolean detached, boolean thirdPersonReverse, float partialTick, CallbackInfo ci) {
 		Minecraft client = Minecraft.getInstance();
 		if (!client.options.getCameraType().isFirstPerson()) {
 			return;                                  // 第三人称：EntityTiltMixin 已经转过 poseStack
 		}
-		Entity cameraEntity = ((Camera) (Object) this).entity();
+		Entity cameraEntity = ((Camera) (Object) this).getEntity();
 		if (!(cameraEntity instanceof Player player)
 				|| !SkisMod.isSkiFeet(player.getItemBySlot(EquipmentSlot.FEET))) {
 			return;                                  // 没穿板（或相机跟的不是玩家）：原版视角

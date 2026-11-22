@@ -1,6 +1,16 @@
-plugins {
-	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+// Loom 1.10 的插件 marker 在 maven.fabricmc.net 与插件门户上都解析不到（只有新的 1.18 系列有），
+// 这里改走老的 buildscript classpath 方式挂插件；仓库里只有 `net.fabricmc:fabric-loom` 本体。
+buildscript {
+	repositories {
+		maven { url = 'https://maven.fabricmc.net/' }
+		mavenCentral()
+	}
+	dependencies {
+		classpath "net.fabricmc:fabric-loom:1.10.5"
+	}
 }
+
+apply plugin: 'fabric-loom'
 
 loom {
 	splitEnvironmentSourceSets()
@@ -29,10 +39,13 @@ sourceSets {
 dependencies {
 	// To change the versions see the root gradle.properties
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
-	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	// Loom 1.10 不会自动把 mixin 放进编译类路径（1.20.1 时代）
+	modImplementation "net.fabricmc:sponge-mixin:0.17.4+mixin.0.8.7"
 }
 
 version = "${project.mod_version}-${project.minecraft_version}-fabric"
@@ -50,7 +63,7 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+	it.options.release = 17
 }
 
 java {
@@ -59,8 +72,8 @@ java {
 	// If you remove this line, sources will not be generated.
 	withSourcesJar()
 
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
+	sourceCompatibility = JavaVersion.VERSION_17
+	targetCompatibility = JavaVersion.VERSION_17
 }
 
 jar {

@@ -6,7 +6,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -26,11 +26,11 @@ public class SkiPoleItem extends Item {
 	}
 
 	@Override
-	public InteractionResult use(Level level, Player player, InteractionHand hand) {
+	public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
 		ItemStack stack = player.getItemInHand(hand);
 
-		if (player.getCooldowns().isOnCooldown(stack)) {
-			return InteractionResult.FAIL;
+		if (player.getCooldowns().isOnCooldown(stack.getItem())) {
+			return InteractionResultHolder.fail(player.getItemInHand(hand));
 		}
 
 		if (level.isClientSide()) {
@@ -39,11 +39,11 @@ public class SkiPoleItem extends Item {
 		} else {
 			// 服务端：冲量 + 逐渐衰减的尾焰推力
 			SkiBoost.burst(player);
-			player.getCooldowns().addCooldown(stack, COOLDOWN_TICKS);
+			player.getCooldowns().addCooldown(stack.getItem(), COOLDOWN_TICKS);
 			level.playSound(null, player.getX(), player.getY(), player.getZ(),
 					SoundEvents.SNOW_BREAK, SoundSource.PLAYERS, 0.7F, 1.6F);
 			}
 
-		return InteractionResult.SUCCESS;
+		return InteractionResultHolder.success(player.getItemInHand(hand));
 	}
 }

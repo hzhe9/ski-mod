@@ -14,7 +14,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.player.Input;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -474,7 +474,7 @@ public final class SnowSpray {
 			return;
 		}
 		// 相机位置每 tick 取一次：距离剔除用（逐玩家再取一次就是每 tick 几十次 MC 单例调用）
-		Vec3 camera = client.gameRenderer.mainCamera().position();
+		Vec3 camera = client.gameRenderer.getMainCamera().getPosition();
 		for (Player player : level.players()) {
 			int id = player.getId();
 			if (player.distanceToSqr(camera) > CULL_DISTANCE_SQR) {
@@ -569,7 +569,7 @@ public final class SnowSpray {
 			// 按键不对称（弯外侧 / 板端）只对**本地玩家**读真实输入 —— 与 SkisClient 同一条写法
 			// （26.2 的 input / keyPresses 永不为 null）；
 			// 别人（以及本地输入拿不到时）一律 null → 两侧 / 两端保持对称。
-			Input keys = player == client.player ? client.player.input.keyPresses : null;
+			SkiKeys keys = player == client.player ? SkisClient.keysOf(client.player) : null;
 			spray(level, player, speed, turning, turnDelta, surface, keys);
 		}
 	}
@@ -580,7 +580,7 @@ public final class SnowSpray {
 	 * @param turnDelta 本 tick 速度方向摆过的角度（弧度，+ = 朝右向量那侧转）；单板据此把受力侧定在<b>弯外侧</b>
 	 */
 	private static void spray(ClientLevel level, Player player, double speed, boolean turning, double turnDelta,
-			double surface, Input keys) {
+			double surface, SkiKeys keys) {
 		Vec3 motion = player.getDeltaMovement();
 		double dirX = motion.x / speed;
 		double dirZ = motion.z / speed;
@@ -970,7 +970,7 @@ public final class SnowSpray {
 	 * @param lifetime 0 = 用原版随机寿命（{@code (int)(4 / (rand*0.9 + 0.1))}；&gt;0 = 至少活这么多 tick）
 	 */
 	private static void spawn(double x, double y, double z, double vx, double vy, double vz, int lifetime) {
-		Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
+		Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
 		if (camera.distanceToSqr(x, y, z) > CULL_DISTANCE_SQR) {
 			return;   // 与 ClientLevel#addParticle 同一道 32 格筛子
 		}

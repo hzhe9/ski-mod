@@ -17,4 +17,3 @@ pluginManagement {
 rootProject.name = 'skis-mod'
 
 include 'fabric'
-include 'neoforge'

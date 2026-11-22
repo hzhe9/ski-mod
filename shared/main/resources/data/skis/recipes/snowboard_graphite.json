@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "skis:snowboard",
+    "minecraft:coal",
+    "minecraft:iron_ingot"
+  ],
+  "result": {
+    "item": "skis:snowboard",
+    "nbt": "{CustomModelData:1}"
+  }
+}

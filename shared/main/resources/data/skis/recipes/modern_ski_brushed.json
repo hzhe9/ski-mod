@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "skis:modern_ski",
+    "minecraft:iron_ingot",
+    "minecraft:lapis_lazuli"
+  ],
+  "result": {
+    "item": "skis:modern_ski",
+    "nbt": "{CustomModelData:3}"
+  }
+}

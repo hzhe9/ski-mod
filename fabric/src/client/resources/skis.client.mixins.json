@@ -11,14 +11,12 @@
 		"GameRendererBobMixin",
 		"LivingEntityFallSoundMixin",
 		"PlayerStepSoundMixin",
-		"ClientInputMixin",
 		"EntityTiltMixin",
 		"CameraTiltMixin",
 		"CameraFlipMixin",
 		"CameraViewSmoothingMixin",
 		"SkiHeadLimitMixin",
-		"LocalPlayerJumpMixin",
-		"LocalPlayerBoardInputMixin"
+		"LocalPlayerJumpMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

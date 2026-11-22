@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "skis:snowboard",
+    "minecraft:red_dye",
+    "minecraft:orange_dye",
+    "minecraft:lime_dye"
+  ],
+  "result": {
+    "item": "skis:snowboard",
+    "nbt": "{CustomModelData:4}"
+  }
+}

@@ -1,6 +1,5 @@
 package com.hzhe9.skis;
 
-import com.hzhe9.skis.registry.ModCreativeTabs;
 import com.hzhe9.skis.registry.ModItems;
 import com.hzhe9.skis.util.IdMap;
 
@@ -19,7 +18,7 @@ import org.slf4j.LoggerFactory;
  * <p>这个类只做两件事：
  * <ol>
  *   <li>把各子系统的静态入口暴露出来：滑行物理（{@link SkiGlide}）、撑杖冲刺（{@link SkiBoost}）、
- *       落地免伤（{@link SnowLanding}）、创造页（{@link ModCreativeTabs}）—— <b>接线在各加载器模块里</b>；</li>
+ *       落地免伤（{@link SnowLanding}）—— <b>接线在各加载器模块里</b>；</li>
  *   <li>保留旧调用面：{@code MOD_ID} / {@code LOGGER} / 三个物品常量 / {@link #isSkiFeet}。
  *       Mixin、渲染与模型类一共十几处直接读这些名字，转发一层比逐处改引用安全 ——
  *       物品定义本身在 {@link ModItems}（注册时机仍在类加载时，与拆分前一致）。</li>
@@ -107,6 +106,6 @@ public class SkisMod {
 			return;
 		}
 		NO_RIDING_NOTICE_TICK.put(player.getId(), tick);
-		player.sendOverlayMessage(Component.translatable("message.skis.no_riding"));
+		player.displayClientMessage(Component.translatable("message.skis.no_riding"), true);
 	}
 }

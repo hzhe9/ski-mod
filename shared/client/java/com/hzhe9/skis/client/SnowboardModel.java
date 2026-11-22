@@ -8,7 +8,7 @@ import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * 脚上看得见的滑雪单板。
@@ -24,9 +24,9 @@ import net.minecraft.resources.Identifier;
  */
 public class SnowboardModel extends BoardModel {
 	public static final ModelLayerLocation LAYER =
-			new ModelLayerLocation(Identifier.fromNamespaceAndPath(SkisMod.MOD_ID, "snowboard"), "main");
-	public static final Identifier TEXTURE =
-			Identifier.fromNamespaceAndPath(SkisMod.MOD_ID, "textures/entity/snowboard.png");
+			new ModelLayerLocation(new ResourceLocation(SkisMod.MOD_ID, "snowboard"), "main");
+	public static final ResourceLocation TEXTURE =
+			new ResourceLocation(SkisMod.MOD_ID, "textures/entity/snowboard.png");
 
 	public SnowboardModel(ModelPart root) {
 		super(root);

@@ -2,26 +2,23 @@ package com.hzhe9.skis.platform;
 
 import java.util.ServiceLoader;
 
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * {@link SkiPlatform} 的入口 + 客户端发包通道。
  *
- * <p>ServiceLoader 找到哪个加载器的实现就用哪个；找不到时退化成一个「问什么都说没有」的空实现 ——
- * 让依赖它的代码（兼容探测、发包门槛）安静地不生效，而不是把整套滑行逻辑炸掉。
- *
- * <p><b>发包</b>：主源码集不能引用加载器的客户端类，所以客户端入口启动时调
- * {@link #setClientLink} 装一个 {@link ClientLink} 进来；没装（专用服务端）时发包是空操作、
- * {@code canSend} 恒为 {@code false}。
+ * <p>1.20.1 没有 {@code CustomPacketPayload}/{@code StreamCodec}（那是 1.20.5 之后才有的），
+ * 所以通道用「{@link ResourceLocation} + {@link FriendlyByteBuf}」这一套老接口。
  */
 public final class SkiPlatforms {
 	/** 客户端发包通道（各加载器客户端入口安装）。 */
 	public interface ClientLink {
-		/** 发一个包给服务端。 */
-		void send(CustomPacketPayload payload);
+		/** 往指定通道写一份缓冲并发出。 */
+		void send(ResourceLocation channel, FriendlyByteBuf buf);
 
-		/** 服务端是否登记了这条通道（对方没装模组时为 false）。 */
-		boolean canSend(CustomPacketPayload.Type<?> type);
+		/** 这条通道服务端认不认（对方没装模组时为 false）。 */
+		boolean canSend(ResourceLocation channel);
 	}
 
 	private static volatile SkiPlatform impl;
@@ -30,12 +27,10 @@ public final class SkiPlatforms {
 	private SkiPlatforms() {
 	}
 
-	/** 装载器实现若想在入口里显式登记，可以调这个（ServiceLoader 已是主路径，非必需）。 */
 	public static void install(SkiPlatform platform) {
 		impl = platform;
 	}
 
-	/** 客户端入口调一次：装上发包通道。 */
 	public static void setClientLink(ClientLink link) {
 		clientLink = link;
 	}
@@ -45,18 +40,17 @@ public final class SkiPlatforms {
 		return current != null ? current : load();
 	}
 
-	/** 发一个包给服务端（服务端 / 未装通道时什么都不做）。 */
-	public static void sendToServer(CustomPacketPayload payload) {
+	/** 发一份缓冲（服务端 / 未装通道时什么都不做）。 */
+	public static void sendToServer(ResourceLocation channel, FriendlyByteBuf buf) {
 		ClientLink link = clientLink;
 		if (link != null) {
-			link.send(payload);
+			link.send(channel, buf);
 		}
 	}
 
-	/** 服务端是否登记了这条通道（没装通道时为 false）。 */
-	public static boolean canSend(CustomPacketPayload.Type<?> type) {
+	public static boolean canSend(ResourceLocation channel) {
 		ClientLink link = clientLink;
-		return link != null && link.canSend(type);
+		return link != null && link.canSend(channel);
 	}
 
 	private static synchronized SkiPlatform load() {
@@ -71,7 +65,6 @@ public final class SkiPlatforms {
 		return impl;
 	}
 
-	/** 没接上任何加载器时的兜底：不改行为。 */
 	private static final class Noop implements SkiPlatform {
 		@Override
 		public boolean isModLoaded(String modId) {
@@ -80,7 +73,7 @@ public final class SkiPlatforms {
 
 		@Override
 		public boolean isPhysicalClient() {
-			return false;   // 没接上加载器：当成服务端（客户端 mixin 整份跳过）
+			return false;
 		}
 	}
 }

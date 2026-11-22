@@ -446,7 +446,7 @@ public final class SkiAir {
 		Vec3 motion = player.getDeltaMovement();
 		player.setDeltaMovement(motion.x, tuning.jumpPower(motion.horizontalDistance()), motion.z);
 		player.hurtMarked = true;                               // 把这份速度同步出去（不 setPos）
-		player.needsSync = true;                                // 原版 jumpFromGround 也这么写：本 tick 末重算碰撞/同步
+		player.hurtMarked = true;                                // 原版 jumpFromGround 也这么写：本 tick 末重算碰撞/同步
 		state.jumpBufferTicks = 0;
 		state.jumpCooldownTicks = tuning.jumpCooldownTicks();
 		state.coyoteTicks = 0;
@@ -719,7 +719,7 @@ public final class SkiAir {
 			// 对 DamageTypeTags.IS_FALL 一律取消（雪 / 冰面、或 60 tick 内踩过雪）—— 用 fall 的话
 			// 雪地上的摔倒一点血都不掉。generic 不在 is_fall 里（拦不到），又在 bypasses_armor 里
 			// （护甲不折这 4 点），所以扣的就是标称值。
-			player.hurtServer(player.level(), player.damageSources().generic(),
+			player.hurt(player.damageSources().generic(),
 					(float) (missing * tuning.crashDamageMax()));
 		}
 		return false;

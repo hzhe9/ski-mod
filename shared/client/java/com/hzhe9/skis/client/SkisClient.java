@@ -16,9 +16,11 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.resources.Identifier;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.player.Input;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 
@@ -31,6 +33,12 @@ public class SkisClient {
 	 * 变了就把所有「按 entity id 记」的客户端状态整表丢掉（见 {@link #resetWorldState()}）。
 	 */
 	private static ClientLevel trackedLevel;
+
+	/** 本机按键快照通道（C2S）：服务端靠它重建 {@code PlayerInput}。 */
+	private static final ResourceLocation PlayerInputChannel = new ResourceLocation("skis", "input");
+
+	/** 上一次已经发出去的那份按键（没变就不重复发）。 */
+	private static SkiKeys lastSentKeys = SkiKeys.NONE;
 
 	/**
 	 * 客户端入口里调一次：装与加载器无关的两样东西（摆臂钩子、First Person Model 兼容）。
@@ -63,7 +71,7 @@ public class SkisClient {
 	 * {@code EntityRenderersEvent.RegisterLayerDefinitions} + {@code IClientItemExtensions}。
 	 * 这里只给数据，省得两边各写一份「哪块板用哪个模型、哪张贴图」。
 	 */
-	public record BoardSpec(Item item, ModelLayerLocation layer, Identifier texture,
+	public record BoardSpec(Item item, ModelLayerLocation layer, ResourceLocation texture,
 			java.util.function.Supplier<LayerDefinition> layerDefinition,
 			Function<ModelPart, BoardModel> modelFactory, String itemModelPrefix, String textureBase) {
 	}
@@ -97,6 +105,13 @@ public class SkisClient {
 		// 滑行时从板两侧溅起的雪粒子（纯客户端观感）+ 切雪声（间隔与音量随速度）
 		SnowSpray.tick(client);
 		GlideSounds.tick(client);
+		if (self != null) {
+			SkiKeys keys = keysOf(self);
+			if (!keys.equals(lastSentKeys)) {
+				sendKeys(self, keys);
+				lastSentKeys = keys;
+			}
+		}
 		tickMotion(client, self);
 		// 单板：记录 W / S 的俯仰姿态（+1 前倾 / -1 后倾），模型那边读它来摆身体
 		tickAttitude(self);
@@ -132,12 +147,12 @@ public class SkisClient {
 		// 起跳力度 / 后空翻 / 落地：空翻角度与「有没有按住空格」只有本机知道（服务端读不到这个输入），
 		// 所以状态机只对本机玩家跑；落地那一 tick 把最终角度发给服务端（同一份判定在那边结算 + 降速）。
 		// 26.2 里 self.input 与 keyPresses 都不会为 null（ClientInput 构造把 keyPresses 初始化成
-		// Input.EMPTY，LocalPlayer 构造总是 new ClientInput(...)）—— 所以这里只判「是不是本机」。
-		Input keys = player == self ? self.input.keyPresses : null;
+		// SkiKeys.EMPTY，LocalPlayer 构造总是 new ClientInput(...)）—— 所以这里只判「是不是本机」。
+		SkiKeys keys = player == self ? keysOf(self) : null;
 		if (player == self) {
 			boolean holdingJump = keys != null && keys.jump();
 			SkiAir.tickClient(player, SkiAir.tuning(player), holdingJump,
-					(angle, clean) -> SkiPlatforms.sendToServer(new SkiFlip.Payload((float) angle)));
+					(angle, clean) -> sendFloat(SkiFlip.CHANNEL, (float) angle));
 			// 起跳**不在这里**：END_CLIENT_TICK 时玩家已经 tick / 位移完，冲量要晚一 tick 才生效，
 			// 而服务端的 SetEntityMotion 包常在下一 tick 开始前把 deltaMovement 整份覆盖掉（穿板按空格"没反应"）。
 			// 起跳挪到实体 tick 内、travel 之前：client mixin LocalPlayerJumpMixin（LocalPlayer#aiStep 的 HEAD）。
@@ -147,7 +162,7 @@ public class SkisClient {
 	}
 
 	/** 两块板各自的朝向规则 + 写回身体朝向 + 越肩视角下的头。 */
-	private static void tickBodyAndHead(Player player, LocalPlayer self, Input keys) {
+	private static void tickBodyAndHead(Player player, LocalPlayer self, SkiKeys keys) {
 		boolean board = SnowboardControl.isSnowboard(player);
 		float yaw;
 		if (board) {
@@ -271,7 +286,7 @@ public class SkisClient {
 	 * 还小，完全可以接受；不转向时降到 1 包/秒。
 	 */
 	private static void sendBoardAxis(LocalPlayer self, float yaw) {
-		if (!SkiPlatforms.canSend(SnowboardAxis.Payload.TYPE)) {
+		if (!SkiPlatforms.canSend(SnowboardAxis.CHANNEL)) {
 			// 服务端没登记这条通道（对方没装模组 / 通道注册包还没到）：不发，下一 tick 再试。
 			// 也正因为「穿得上本模组的单板」本身就要求两端都装了模组，这一条是纯兜底。
 			return;
@@ -283,10 +298,35 @@ public class SkisClient {
 		if (!changed && !keepalive) {
 			return;
 		}
-		SkiPlatforms.sendToServer(new SnowboardAxis.Payload(yaw));
+		sendFloat(SnowboardAxis.CHANNEL, yaw);
 		axisSent = true;
 		lastSentAxisDegrees = yaw;
 		lastAxisSentTick = self.tickCount;
+	}
+
+	/** 把本机按键打包成一份快照（1.20.1 的 {@code LocalPlayer.input} 是公开布尔字段）。 */
+	public static SkiKeys keysOf(LocalPlayer self) {
+		if (self.input == null) {
+			return SkiKeys.NONE;
+		}
+		return new SkiKeys(self.input.up, self.input.down, self.input.left, self.input.right, self.input.jumping);
+	}
+
+	/** 给服务端发一个 float（1.20.1 的通道式接口）。 */
+	private static void sendFloat(ResourceLocation channel, float value) {
+		if (!SkiPlatforms.canSend(channel)) {
+			return;
+		}
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		buf.writeFloat(value);
+		SkiPlatforms.sendToServer(channel, buf);
+	}
+
+	/** 每 tick 把本机按键快照发给服务端（服务端没有 1.21.3+ 的 getLastClientInput）。 */
+	private static void sendKeys(LocalPlayer self, SkiKeys keys) {
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		buf.writeByte(keys.toBits());
+		SkiPlatforms.sendToServer(PlayerInputChannel, buf);
 	}
 
 	/** 单板：记录 W / S 的俯仰姿态（+1 前倾 / -1 后倾），模型那边读它来摆身体。 */
@@ -297,10 +337,10 @@ public class SkisClient {
 				SnowboardControl.setTiltTarget(self.getId(), 0, true);
 				SnowboardControl.tickTilt(self.getId(), true);
 			} else {
-				Input keys = self.input.keyPresses;
+				SkiKeys keys = keysOf(self);
 				// W 与 S 同按（快速切换时的一帧残留）判中立，免得“单按 S 却跳成前倾”
-				boolean forward = keys != null && keys.forward();
-				boolean backward = keys != null && keys.backward();
+				boolean forward = keys.forward();
+				boolean backward = keys.backward();
 				int tilt = forward == backward ? 0 : (forward ? 1 : -1);
 				SnowboardControl.setTiltTarget(self.getId(), tilt, true);
 				SnowboardControl.tickTilt(self.getId(), true);

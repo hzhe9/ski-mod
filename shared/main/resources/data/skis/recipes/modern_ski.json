@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "L": "minecraft:leather",
+    "P": "#minecraft:planks"
+  },
+  "pattern": [
+    "L L",
+    "P P",
+    "P P"
+  ],
+  "result": {
+    "item": "skis:modern_ski"
+  }
+}
