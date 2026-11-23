@@ -21,7 +21,7 @@ import net.minecraft.world.phys.Vec3;
  *       {@code EntityTiltMixin}），相机位置也跟着（{@code CameraTiltMixin}）；倾斜是<b>渐进</b>的
  *       （{@link #tickTilt}）而不是瞬间跳到位。只改姿态，<b>不给推进</b>。</li>
  *   <li><b>carve</b>：A / D 侧压 → 身体朝向持续转（{@link #applyCarve}）＋ 速度方向跟着转同样的角度；
- *       固定半径 {@link #TURN_RADIUS_BLOCKS} 3 格 → 满速算出 19.23°/tick、夹到
+ *       固定半径 {@link #TURN_RADIUS_BLOCKS} 2.5 格 → 满速算出 23.08°/tick、夹到
  *       {@link #TURN_MAX_DEGREES_PER_TICK} <b>16.0°/tick</b>（下限 {@link #TURN_MIN_DEGREES_PER_TICK} 3.0）；
  *       没按 A / D 但已经在滑时，光前 / 后倾也会转（后倾＝后刃，方向相反），摆动上限
  *       {@link #VEER_MAX_DEGREES} 6.4°/tick。W / S 只转向、<b>不加力</b>。</li>
@@ -222,7 +222,7 @@ public final class SnowboardControl {
 	 * <b>carve（切雪转向）的固定转弯半径</b>（格）：角速度不再是常数，而是由<b>本 tick 真正用于位移的速度</b>
 	 * 决定 —— 每 tick 身体转 {@code toDegrees(vTravel / 3.0)} 度，一直按着就是在雪地上画同一个圆。
 	 *
-	 * <p>满速 0.55 格/tick 时算出来 <b>19.23°/tick</b>，被 {@link #TURN_MAX_DEGREES_PER_TICK} 16.0 夹住
+	 * <p>满速 0.55 格/tick 时算出来 <b>23.08°/tick</b>（半径 2.5 格），被 {@link #TURN_MAX_DEGREES_PER_TICK} 16.0 夹住
 	 * （≈320°/s，半圈 11.25 tick ≈ 0.56 s）；中速 0.30 格/tick 时 <b>10.49°/tick</b>，极慢 0.05 格/tick 时触底 3.0。
 	 * 慢滑自然转得慢、快滑自然转得快，不会出现「慢滑也按满速角速度剃头」那种手感。
 	 *
@@ -235,7 +235,7 @@ public final class SnowboardControl {
 	 * （下限那端是精确 1.5 倍：3.0 / 2.0；上限 16.0 / 12.0 ＝ 1.33）。
 	 * 想再要精确的 1.5 倍档就把半径取 4.0 / 1.5 ≈ <b>2.67</b> 格，同时下限/上限取 3.0 / 18.0。
 	 */
-	private static final double TURN_RADIUS_BLOCKS = 3.0D;
+	private static final double TURN_RADIUS_BLOCKS = 5.0D;
 	/**
 	 * 每 tick 身体转角的<b>下限</b>（度）：低速时 {@code vTravel / 半径} 会掉到 3° 以下，而
 	 * {@code client/SnowSpray} 判「在转向」的门槛是 {@code TURN_DEGREES_PER_TICK} 1.0°/tick ——

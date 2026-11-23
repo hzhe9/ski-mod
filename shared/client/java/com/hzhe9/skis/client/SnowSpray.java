@@ -252,7 +252,7 @@ public final class SnowSpray {
 	 * 不再左右各一条。弯外侧照旧吃 {@link #BIAS_COUNT_MUL} / {@link #TURN_EXTRA_PER_SIDE} /
 	 * {@link #BIAS_APEX_BONUS} / {@link #BIAS_OUTWARD_MUL}。
 	 *
-	 * <p>只有单板、且只在真转向时生效：<b>双板按 A / D 一行不动</b>（弯外侧加强、内侧保留基础值）；
+	 * <p><b>双板按 A / D 也走这一条</b>（2026-11-23 统一）：弯内侧两层数量同样归零，只剩弯外侧一条雪线；
 	 * {@code biasSide == 0}（没在转向 / 拿不到按键 / 其它玩家）时两侧保持完全对称；
 	 * <p><b>板端那一簇也归这个开关管</b>（{@link #END_EXTRA_PER_TICK}，跟着 {@code biasEnd} 走）：单板转向时
 	 * 它的横向落点从 ±{@link #END_LATERAL} 改成只朝弯外侧 0.15–1.0 ×{@link #END_LATERAL}（≈0.08–0.55 格），
@@ -656,7 +656,7 @@ public final class SnowSpray {
 		// 只在 snowboard && biasSide != 0（单板按着 W / S 且真在转向）时生效 —— 双板按 A / D 走不到这里
 		// （它的 biasSide 来自 sideSign(keys)，但 snowboard 为假），没在转向时 biasSide == 0 也走不到，
 		// 所以双板与「两侧对称」的旧行为一行不变；置 false 就整段失效、回到两侧都喷。
-		if (SINGLE_SIDE_SPRAY && snowboard && biasSide != 0 && side != biasSide) {
+		if (SINGLE_SIDE_SPRAY && biasSide != 0 && side != biasSide) {
 			fleckCount = 0;
 			flurryCount = 0;
 		}
