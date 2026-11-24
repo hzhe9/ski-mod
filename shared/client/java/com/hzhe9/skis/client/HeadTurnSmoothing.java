@@ -96,9 +96,10 @@ public final class HeadTurnSmoothing {
 
 		// 目标写成 target + 360·k，取离当前平滑值最近的那个（平局按视角这一 tick 转动的方向）
 		float delta = Mth.wrapDegrees(target - state.angle);
-		if (delta == -180.0F) {
-			// 正好半圈：翻侧那一刻就差整 180°，往哪边绕都行 —— 顺着视角这一 tick 的转向
-			delta = Mth.wrapDegrees(viewOffset - state.lastViewOffset) >= 0.0F ? 180.0F : -180.0F;
+		if (delta == -180.0F || delta == 180.0F) {
+			// 翻侧那一刻差整 180°：两条路等长，取「经过 0°（正前方）」那条 —— 90 → −90 是往下走，
+			// −90 → 90 是往上走，都不绕后脑（用户 2026-11-23 的口径：头要从前面转过去）。
+			delta = target < state.angle ? -180.0F : 180.0F;
 		}
 		state.lastViewOffset = viewOffset;
 

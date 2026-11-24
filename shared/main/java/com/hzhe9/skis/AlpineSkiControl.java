@@ -56,7 +56,7 @@ public final class AlpineSkiControl {
 	 * 拆表后每端只写自己那张表，取 4.0 才能让单机每 tick 的转角不变；专用服务器也随之从 2.0 提到 4.0
 	 * （＝终于和单机一致）。饱和步长型的 {@link #VIEW_TURN_RATE_DEGREES} 同理。
 	 */
-	private static final float TURN_RATE_DEGREES = 4.0F;
+	private static final float TURN_RATE_DEGREES = 5.0F;
 	// 视角限位（VIEW_LIMIT_DEGREES 90°）已按用户 2026-11-18 的要求删除：双板视角与单板一样不限位，
 	// ±90° 只剩「头模型」的夹（SnowboardControl.HEAD_MODEL_LIMIT_DEGREES / headModelOffset），见类注释。
 
@@ -111,8 +111,8 @@ public final class AlpineSkiControl {
 	 * <b>「这一 tick 身体真的转了」的死区</b>（度 / tick，<b>0.25</b>）：本 tick 的 {@code bodyYaw} 与上一 tick
 	 * 那个值的差、经 {@link Mth#wrapDegrees} 折回后取绝对值，超过它才给侧倾目标，否则目标 0（回站姿）。
 	 *
-	 * <p><b>为什么是 0.25</b>：远低于本类最小的转向速率 —— A / D 是 {@link #TURN_RATE_DEGREES} 4.0°/tick、
-	 * 按 W 追视角是 {@link #VIEW_TURN_RATE_DEGREES} 4.8°/tick（两者叠起来 8.8°/tick），真在转的每一 tick 都远超它；
+	 * <p><b>为什么是 0.25</b>：远低于本类最小的转向速率 —— A / D 是 {@link #TURN_RATE_DEGREES} 5.0°/tick、
+	 * 按 W 追视角是 {@link #VIEW_TURN_RATE_DEGREES} 4.8°/tick（两者叠起来 9.8°/tick），真在转的每一 tick 都远超它；
 	 * 而浮点末位噪声、{@link #ensureLocked} 的幂等写入都远低于它，不会让躯干抖。
 	 */
 	private static final float TURN_LEAN_MIN_STEP_DEGREES = 0.25F;
@@ -121,14 +121,14 @@ public final class AlpineSkiControl {
 	 * <b>侧倾系数的「满量程」参考转角</b>（度 / tick，<b>4.0</b>）：本 tick 的转角除以它、
 	 * 夹在 {@code [-1, +1]} 就是侧倾目标（带符号的<b>模长系数</b>）—— 转得越多倾得越狠。
 	 *
-	 * <p><b>为什么是 4.0</b>：A / D 单独按一档正好是 {@link #TURN_RATE_DEGREES} 4.0°/tick ⇒ 系数顶满 ±1
+	 * <p><b>为什么是 4.0</b>：A / D 单独按一档正好是 {@link #TURN_RATE_DEGREES} 5.0°/tick ⇒ 系数顶满 ±1
 	 * （6° 上身侧倾 / 15° 外侧腿侧倒，与旧「只要有转就顶满」的手感一致）；按 W 追视角 {@link #VIEW_TURN_RATE_DEGREES}
 	 * 4.8°/tick 也被夹到 ±1；两键叠加 8.8°/tick 封顶；W 追视角收尾（残余小、步长按剩余角缩）时系数自然渐退。
 	 *
 	 * <p><b>与 {@link #TURN_RATE_DEGREES} 同值但不合并</b>：一个是身体的<b>转向速率</b>（改它模型转速就变），
 	 * 一个是<b>倾角的参考值</b>（改它只改「同样的转速倾多少」，不碰转速）。想更敏感就调小、更迟钝就调大。
 	 */
-	private static final float TURN_LEAN_RATE_REF_DEGREES = 4.0F;
+	private static final float TURN_LEAN_RATE_REF_DEGREES = 5.0F;
 
 	/**
 	 * 侧倾系数每 tick 向目标靠拢的比例（<b>0.35</b>）：约 6 tick 到 88%、第 7 tick 收尾

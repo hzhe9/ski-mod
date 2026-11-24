@@ -656,7 +656,7 @@ public final class SnowSpray {
 		// 只在 snowboard && biasSide != 0（单板按着 W / S 且真在转向）时生效 —— 双板按 A / D 走不到这里
 		// （它的 biasSide 来自 sideSign(keys)，但 snowboard 为假），没在转向时 biasSide == 0 也走不到，
 		// 所以双板与「两侧对称」的旧行为一行不变；置 false 就整段失效、回到两侧都喷。
-		if (SINGLE_SIDE_SPRAY && snowboard && biasSide != 0 && side != biasSide) {
+		if (SINGLE_SIDE_SPRAY && biasSide != 0 && side != biasSide) {
 			fleckCount = 0;
 			flurryCount = 0;
 		}
