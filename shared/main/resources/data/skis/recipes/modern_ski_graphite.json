@@ -2,9 +2,15 @@
   "type": "minecraft:crafting_shapeless",
   "category": "equipment",
   "ingredients": [
-    "skis:modern_ski",
-    "minecraft:coal",
-    "minecraft:iron_ingot"
+    {
+      "item": "skis:modern_ski"
+    },
+    {
+      "item": "minecraft:coal"
+    },
+    {
+      "item": "minecraft:iron_ingot"
+    }
   ],
   "result": {
     "item": "skis:modern_ski",

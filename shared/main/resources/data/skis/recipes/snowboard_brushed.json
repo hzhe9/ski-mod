@@ -2,9 +2,15 @@
   "type": "minecraft:crafting_shapeless",
   "category": "equipment",
   "ingredients": [
-    "skis:snowboard",
-    "minecraft:iron_ingot",
-    "minecraft:lapis_lazuli"
+    {
+      "item": "skis:snowboard"
+    },
+    {
+      "item": "minecraft:iron_ingot"
+    },
+    {
+      "item": "minecraft:lapis_lazuli"
+    }
   ],
   "result": {
     "item": "skis:snowboard",

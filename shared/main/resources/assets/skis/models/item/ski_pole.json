@@ -1,21 +1,26 @@
 {
-  "parent": "minecraft:item/handheld",
+  "parent": "minecraft:block/block",
+  "gui_light": "front",
+  "textures": {
+    "layer0": "skis:item/ski_pole",
+    "pole": "skis:item/ski_pole"
+  },
   "display": {
     "gui": {
       "rotation": [
-        0,
-        0,
-        0
+        6,
+        22,
+        -8
       ],
       "translation": [
         0,
-        1.0,
+        0,
         0
       ],
       "scale": [
-        0.55,
-        0.55,
-        0.55
+        1,
+        1,
+        1
       ]
     },
     "thirdperson_righthand": {
@@ -53,22 +58,17 @@
       ]
     }
   },
-  "textures": {
-    "layer0": "skis:item/ski_pole",
-    "pole": "skis:item/ski_pole"
-  },
   "elements": [
     {
-      "name": "shaft",
       "from": [
-        7.4,
-        -5.1,
-        7.4
+        7.6667,
+        2.0,
+        7.6667
       ],
       "to": [
-        8.6,
-        14.5,
-        8.6
+        8.3333,
+        12.8889,
+        8.3333
       ],
       "faces": {
         "north": {
@@ -128,16 +128,15 @@
       }
     },
     {
-      "name": "grip",
       "from": [
-        7.2,
-        14.5,
-        7.2
+        7.5556,
+        12.8889,
+        7.5556
       ],
       "to": [
-        8.8,
-        16.5,
-        8.8
+        8.4444,
+        14.0,
+        8.4444
       ],
       "faces": {
         "north": {
@@ -197,16 +196,15 @@
       }
     },
     {
-      "name": "basket",
       "from": [
-        5.6,
-        -4.4,
-        5.6
+        6.6667,
+        2.3889,
+        6.6667
       ],
       "to": [
-        10.4,
-        -3.6,
-        10.4
+        9.3333,
+        2.8333,
+        9.3333
       ],
       "faces": {
         "north": {

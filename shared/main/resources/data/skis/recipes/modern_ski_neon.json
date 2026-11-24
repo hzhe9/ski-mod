@@ -2,10 +2,18 @@
   "type": "minecraft:crafting_shapeless",
   "category": "equipment",
   "ingredients": [
-    "skis:modern_ski",
-    "minecraft:red_dye",
-    "minecraft:orange_dye",
-    "minecraft:lime_dye"
+    {
+      "item": "skis:modern_ski"
+    },
+    {
+      "item": "minecraft:red_dye"
+    },
+    {
+      "item": "minecraft:orange_dye"
+    },
+    {
+      "item": "minecraft:lime_dye"
+    }
   ],
   "result": {
     "item": "skis:modern_ski",
