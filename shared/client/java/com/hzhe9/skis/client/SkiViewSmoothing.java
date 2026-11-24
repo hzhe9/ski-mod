@@ -33,9 +33,14 @@ import net.minecraft.util.Mth;
  *   <li>{@code mixin/client/SkiHeadLimitMixin}（{@code Entity#turn} 的 HEAD / TAIL —— 鼠标每帧的入口）：
  *       把这一帧真正转过的角度记进 {@code headOffset}（不夹，只折回整圈）；</li>
  *   <li>{@link #frame}（{@code Camera#alignWithEntity} 的 HEAD，每帧一次）：先把「身体这一帧转了多少」从
- *       {@code headOffset} 里扣掉（视角留在世界坐标里不动、只听鼠标），再用
- *       {@code 插值后的身体朝向 + headOffset} 作目标写一次 yaw —— <b>整个模组唯一一处按帧写视角</b>。</li>
+ *       {@code headOffset} 里扣掉，再用 {@code 插值后的身体朝向 + headOffset} 作目标写一次 yaw ——
+ *       <b>整个模组唯一一处按帧写视角</b>。<b>扣的只是「按 W 让身体追视角」那一份</b>：A / D 转出来的
+ *       转角由 {@link #noteBodyInputTurn} 单独记账，那一份<b>视角跟着转同样多</b>（{@link #followFraction}），
+ *       所以双板按 A / D 时模型与视角同速同向转（用户 2026-11-24 的要求），鼠标给的那点相对偏角原样保留。</li>
  * </ul>
+ *
+ * <p><b>A / D 与「W 追视角」为什么区别对待</b>：A / D 是玩家主动命令转身，视角跟着转才像「人转了」；
+ * 按 W 时是身体去凑视角，视角若也跟着转，两者会互相追着跑（越转越快），所以那一份仍然只留在世界坐标里。
  *
  * <p><b>每帧都折回 (−180°, 180°]</b>：视角不限位之后 {@code headOffset} 是「转几圈就是几百度」的累加量；
  * 折掉整圈对写入的 yaw 完全等价（差值本身就是被 wrap 过的），但状态不会漂到几百度。
@@ -62,6 +67,9 @@ public final class SkiViewSmoothing {
 	/** 写视角的容差（度）：残差比它还小就不动 yaw —— 别为 1e-4 的浮点误差每帧都写一次。 */
 	private static final float VIEW_EPSILON = 0.01F;
 
+	/** 「这一段身体没转」的死区（度）：本段转角小于它就认为与 A / D 无关，{@link #followFraction} 直接 0。 */
+	private static final float BODY_STEP_EPSILON = 1.0E-4F;
+
 	/** 上一 tick 的身体朝向（本段插值的起点）。 */
 	private static float bodyPrev;
 	/** 上一帧看到的身体朝向（用来判断 tick 有没有翻页）。 */
@@ -75,6 +83,27 @@ public final class SkiViewSmoothing {
 	 * 第三人称<b>不夹</b>、第一人称按 {@link SnowboardControl#HEAD_MODEL_LIMIT_DEGREES} 夹 ±90° —— 见 {@link #limitView}。
 	 */
 	private static float headOffset = Float.NaN;
+	/**
+	 * <b>本 tick A / D 让身体转了多少度</b>（{@link AlpineSkiControl#turnBody} 的写入量，客户端单份）。
+	 *
+	 * <p>只由 {@code client/SkisClient} 每 tick 调 {@link #noteBodyInputTurn} 累加，{@link #frame}
+	 * 在「tick 翻页」那一刻消费一次（折成 {@link #followFraction}）。按 A / D 是玩家<b>主动命令转身</b>，
+	 * 这一份转角<b>视角要跟着转同样多</b>（用户 2026-11-24 的要求：转向时视角也会转、与身体同速；
+	 * 不要求视角与速度方向一致、也不要求视角朝着模型正前方 —— 所以跟着转的是「增量」，鼠标那点相对偏角原样保留）。
+	 *
+	 * <p><b>按 W 让身体追视角的那一份（{@link AlpineSkiControl#turnTowardView}）故意不记在这里</b>：
+	 * 那是身体去凑视角，视角若也跟着转，两者会互相追着跑、越转越快。它照旧只留在世界坐标里不动。
+	 */
+	private static float bodyInputStep;
+	/**
+	 * 本段（{@code bodyPrev → bodyNow}）里由 <b>A / D</b> 贡献的转角比例（0…1）—— 视角按这个比例跟着身体转。
+	 *
+	 * <p>{@code 0} ＝ 这一段的转角全部来自「身体追视角」，视角在世界坐标里不动（未按 A / D 时的行为）；
+	 * {@code 1} ＝ 全是 A / D 转出来的，视角与身体同速同向（双板正常转圈的情形）。
+	 * 同一 tick 里两种都发生时按比例分（两条路互斥，只是留个能对上的口径）。
+	 */
+	private static float followFraction;
+
 	/** 插值状态是否有效（脱板、骑乘、换板、换世界都要重新起算）。 */
 	private static boolean tracked;
 	/** 正在跟踪哪个玩家。 */
@@ -120,20 +149,35 @@ public final class SkiViewSmoothing {
 			renderLast = bodyNow;
 			// 接手时走同一份限位逻辑：第一人称首帧就直接落在 ±90° 内，不会先超出去一帧再被拉回（切视角不抖）
 			headOffset = limitView(Mth.wrapDegrees(player.getYRot() - bodyNow));
+			// 新的一段：上一段留下的「A / D 转角」不能带进视角比例里（否则接手那一帧视角会凭空扭一下）
+			bodyInputStep = 0.0F;
+			followFraction = 0.0F;
 			tracked = true;
 			trackedId = player.getId();
 			trackedSnowboard = snowboard;
 		} else if (bodyNow != bodyLast) {
 			bodyPrev = bodyLast;   // 身体转过一次：上一帧的值就是本段的插值起点
 			bodyLast = bodyNow;
+			// ——— 这一段里有多少是 A / D 转出来的 ———
+			// bodyInputStep 是本段内各 tick 由 turnBody 累加的写入量，tickStep 是这一段身体总共转了多少；
+			// 比值就是「视角要跟着转的份额」。身体没动（tickStep≈0）/ 没按 A / D（bodyInputStep＝0）⇒ 0。
+			float tickStep = Mth.wrapDegrees(bodyNow - bodyPrev);
+			float inputStep = Mth.wrapDegrees(bodyInputStep);
+			bodyInputStep = 0.0F;
+			followFraction = Math.abs(tickStep) < BODY_STEP_EPSILON
+					? 0.0F
+					: Mth.clamp(inputStep / tickStep, 0.0F, 1.0F);
 		}
 		bodyRender = bodyPrev + Mth.wrapDegrees(bodyNow - bodyPrev) * partialTick;
 
-		// 身体这一帧转了多少，就从 offset 里扣掉多少 —— 视角留在世界坐标里不动（只听鼠标），
-		// 身体在下面按 tick 转、这里按帧插值，镜头于是平滑地搭在同一个基准上。
+		// 身体这一帧转了多少：由 A / D 转出来的那一份（followFraction）视角跟着一起转，
+		// 剩下的（身体追视角）才从 offset 里扣掉 —— 视角因此留在世界坐标里不动（只听鼠标）。
+		// 于是按 A / D 时「模型转多少、视角就转多少」（用户 2026-11-24 的要求），而按 W 追视角时
+		// 视角照旧不动、身体在下面转过去，两条路互不干扰。
 		float bodyStep = Mth.wrapDegrees(bodyRender - renderLast);
 		renderLast = bodyRender;
-		headOffset = limitView(Mth.wrapDegrees(headOffset - bodyStep));
+		float followStep = bodyStep * followFraction;
+		headOffset = limitView(Mth.wrapDegrees(headOffset - (bodyStep - followStep)));
 
 		// ——— 整个模组里唯一一处「按帧写视角」 ———
 		float correction = Mth.wrapDegrees(bodyRender + headOffset - player.getYRot());
@@ -165,6 +209,24 @@ public final class SkiViewSmoothing {
 		}
 		return Mth.clamp(offset, -SnowboardControl.HEAD_MODEL_LIMIT_DEGREES,
 				SnowboardControl.HEAD_MODEL_LIMIT_DEGREES);
+	}
+
+	/**
+	 * <b>记下这一 tick A / D 让身体转了多少度</b>（{@code SkisClient} 在 {@code AlpineSkiControl#turnBody}
+	 * 之后每 tick 对<b>本机</b>调一次）：{@link #frame} 按这个量让<b>视角跟着身体转同样多</b>。
+	 *
+	 * <p><b>只收 A / D 那一份</b>（{@code turnBody} 的写入量），不收「按 W 让身体追视角」
+	 * （{@code AlpineSkiControl#turnTowardView}）—— 那是身体去凑视角，视角再跟着转就会互相追着跑。
+	 * 传 0 表示这一 tick 没按 A / D（视角不动）。
+	 *
+	 * <p>累加而不是覆盖：一帧之内可能跑过多个 tick（掉帧 / 帧率低于 20），累加后 {@link #frame} 用
+	 * 「本段身体总转角」作分母折成比例，多 tick 的那一段也不会只按最后一个 tick 算。
+	 */
+	public static void noteBodyInputTurn(float degrees) {
+		if (degrees == 0.0F || !Float.isFinite(degrees)) {
+			return;
+		}
+		bodyInputStep += degrees;
 	}
 
 	/** {@code Entity#turn} 的 HEAD：记下转之前的 yaw（TAIL 用它算这一帧真正转了多少）。 */
@@ -199,6 +261,8 @@ public final class SkiViewSmoothing {
 		renderLast = Float.NaN;
 		headOffset = Float.NaN;
 		turnStart = Float.NaN;
+		bodyInputStep = 0.0F;
+		followFraction = 0.0F;
 	}
 
 	/**
