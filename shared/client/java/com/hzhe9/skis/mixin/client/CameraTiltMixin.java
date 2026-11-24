@@ -132,17 +132,5 @@ public abstract class CameraTiltMixin {
 		return this.skis$offsetValid ? z + this.skis$offsetZ : z;
 	}
 
-	// —— 骑矿车分支：setPosition(Vec3) ——
-	@ModifyArg(
-			method = "setup",
-			at = @At(
-					value = "INVOKE",
-					target = "Lnet/minecraft/client/Camera;setPosition(Lnet/minecraft/world/phys/Vec3;)V"
-			)
-	)
-	private Vec3 skis$eyeVec(Vec3 pos) {
-		return this.skis$offsetValid
-				? pos.add(this.skis$offsetX, this.skis$offsetY, this.skis$offsetZ)
-				: pos;
-	}
+
 }

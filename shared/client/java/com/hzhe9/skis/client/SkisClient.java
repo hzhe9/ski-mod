@@ -85,6 +85,14 @@ public class SkisClient {
 						SnowboardModel::createLayerDefinition, SnowboardModel::new, "item/snowboard", "snowboard"));
 	}
 
+	/**
+	 * 客户端台阶高度记忆：1.20.1 的移动预测在客户端跑，服务端把 {@code maxUpStep} 改成 1 格客户端并不知道，
+	 * 照样按 0.6 卡在原地上不去 —— 所以两边都要写；脱板时写回进入前的原值。
+	 */
+	private static boolean clientStepPatched;
+	/** 进台阶改动前客户端玩家的 {@code maxUpStep}（脱板还原用）。 */
+	private static float clientStepBefore;
+
 	/** 每 tick 的客户端驱动：换世界清理 → 粒子 / 声音 → 每个玩家的运动 → 本机姿态。 */
 	public static void clientTick(Minecraft client) {
 		// 换世界 / 换维度 / 重连：先把上一份世界里的 id 状态整表丢掉（见 resetWorldState）
@@ -96,6 +104,16 @@ public class SkisClient {
 		// 视角限位（单板 / 双板同一套）的客户端状态：脱板 / 退出世界 / 换人时清掉，
 		// 重新穿板时按当时的视角重新起算（SkiViewSmoothing 内部还会按板块种类再判一次）。
 		LocalPlayer self = client.player;
+		// 台阶高度：穿板期间抬到 1 格（原版玩家 0.6，只有 0.5 的台阶能自动上去）
+		boolean skiActive = self != null && SkisMod.isSkiMotionActive(self);
+		if (skiActive && !clientStepPatched) {
+			clientStepBefore = self.maxUpStep();
+			self.setMaxUpStep(1.0F);
+			clientStepPatched = true;
+		} else if (!skiActive && clientStepPatched) {
+			self.setMaxUpStep(clientStepBefore);   // self 一定非空：能置位就说明当时在滑
+			clientStepPatched = false;
+		}
 		if (client.level == null || self == null || !SkisMod.isSkiMotionActive(self)) {
 			SkiViewSmoothing.reset();
 		}

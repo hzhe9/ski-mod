@@ -26,7 +26,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LivingEntityFallSoundMixin {
 	/** 摔落结算整段取消：不响落地声、也不受伤（判定与免伤同一条：雪 / 冰面 + 脚上是我们的板）。 */
 	@Inject(method = "causeFallDamage", at = @At("HEAD"), cancellable = true)
-	private void skis$cancelSnowLanding(double fallDistance, float multiplier, DamageSource source,
+	private void skis$cancelSnowLanding(float fallDistance, float multiplier, DamageSource source,
 			CallbackInfoReturnable<Boolean> cir) {
 		LivingEntity self = (LivingEntity) (Object) this;
 		if (GlideAudioGate.isBoardedOnSnow(self)) {

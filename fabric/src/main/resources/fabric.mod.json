@@ -29,10 +29,6 @@
     {
       "config": "skis.client.mixins.json",
       "environment": "client"
-    },
-    {
-      "config": "skis.vivid_move.mixins.json",
-      "environment": "client"
     }
   ],
   "depends": {

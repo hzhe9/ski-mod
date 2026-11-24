@@ -63,15 +63,15 @@ public abstract class CameraFlipMixin {
 
 	/** 本帧的位置（原版已经算完，含 {@code CameraTiltMixin} 的修正）。 */
 	@Shadow
-	public abstract Vec3 position();
+	public abstract Vec3 getPosition();
 
 	/** 当前俯仰（度，正＝朝下）。 */
 	@Shadow
-	public abstract float xRot();
+	public abstract float getXRot();
 
 	/** 当前偏航（度）。 */
 	@Shadow
-	public abstract float yRot();
+	public abstract float getYRot();
 
 	@Inject(method = "setup(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/world/entity/Entity;ZZF)V", at = @At("TAIL"))
 	private void skis$flipFirstPersonCamera(BlockGetter level, Entity entity, boolean detached, boolean thirdPersonReverse, float partialTick, CallbackInfo ci) {
@@ -88,7 +88,7 @@ public abstract class CameraFlipMixin {
 		if (flip == 0.0F) {
 			return;                                  // 没在翻：一个字都不写
 		}
-		this.setRotation(this.yRot(), this.xRot() - flip);
+		this.setRotation(this.getYRot(), this.getXRot() - flip);
 		this.skis$orbitPosition(player, partialTick, flip);
 	}
 
@@ -111,7 +111,7 @@ public abstract class CameraFlipMixin {
 		double backX = Math.sin(theta);        // yaw=0 朝 +z 时，背后在 −z
 		double backZ = -Math.cos(theta);
 
-		Vec3 current = this.position();
+		Vec3 current = this.getPosition();
 		double dx = current.x - pivotX;
 		double dy = current.y - pivotY;
 		double dz = current.z - pivotZ;

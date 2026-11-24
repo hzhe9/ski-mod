@@ -32,8 +32,9 @@ public abstract class CameraViewSmoothingMixin {
 	@Shadow
 	private Entity entity;
 
-	@Inject(method = "alignWithEntity(F)V", at = @At("HEAD"))
-	private void skis$smoothView(float partialTick, CallbackInfo ci) {
+	@Inject(method = "setup(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/world/entity/Entity;ZZF)V", at = @At("HEAD"))
+	private void skis$smoothView(net.minecraft.world.level.BlockGetter level, Entity ignoredEntity,
+			boolean detached, boolean thirdPersonReverse, float partialTick, CallbackInfo ci) {
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player == null || this.entity != player) {
 			return;

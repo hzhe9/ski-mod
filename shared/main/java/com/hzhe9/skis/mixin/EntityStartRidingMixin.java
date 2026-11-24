@@ -29,8 +29,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(Entity.class)
 public abstract class EntityStartRidingMixin {
-	@Inject(method = "startRiding(Lnet/minecraft/world/entity/Entity;ZZ)Z", at = @At("HEAD"), cancellable = true)
-	private void skis$noRidingWhenBoarded(Entity vehicle, boolean force, boolean suppressMove,
+	@Inject(method = "startRiding(Lnet/minecraft/world/entity/Entity;Z)Z", at = @At("HEAD"), cancellable = true)
+	private void skis$noRidingWhenBoarded(Entity vehicle, boolean force,
 			CallbackInfoReturnable<Boolean> cir) {
 		if (force) {
 			return;   // 服务端内部路径（/ride、强制上车、传送塞回载具）：不拦、也不提示
@@ -41,7 +41,7 @@ public abstract class EntityStartRidingMixin {
 		if (!SkisMod.isSkiFeet(player.getItemBySlot(EquipmentSlot.FEET))) {
 			return;   // 没穿本模组的板：原版骑乘
 		}
-		cir.setReturnValue(false);   // 穿板：不上车（startRiding 的三参重载返回 false = 没骑上）
+		cir.setReturnValue(false);   // 穿板：不上车（startRiding 返回 false = 没骑上）
 		SkisMod.notifyNoRiding(player);
 	}
 }

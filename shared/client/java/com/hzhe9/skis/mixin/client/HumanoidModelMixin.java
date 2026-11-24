@@ -9,6 +9,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.client.player.LocalPlayer;
@@ -130,29 +131,37 @@ public abstract class HumanoidModelMixin {
 	private static final float SHOULDER_Y = 2.0F;
 	/** 腰线高度（模型 y=12）：躯干的下沿＝髋，腿上端的起点。 */
 	private static final float WAIST_Y = 12.0F;
+	/** 探针：站姿注入第一次真的跑到时打一行日志（排「注入没生效」用，保留无害）。 */
+	@Unique
+	private static boolean skis$stanceProbed;
 
-	@Inject(method = "setupAnim", at = @At("TAIL"))
+	@Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at = @At("TAIL"))
 	private void skis$applyGlideStance(LivingEntity entity, float limbSwing, float limbSwingAmount,
 			float ageInTicks, float netHeadYaw, float headPitch, CallbackInfo ci) {
 		HumanoidModel<?> self = (HumanoidModel<?>) (Object) this;
+		LivingEntity living = entity;
 
-		boolean stance = SkisMod.isSkiFeet(entity.getItemBySlot(EquipmentSlot.FEET))
-				&& !entity.isVisuallySwimming() && !entity.isFallFlying() && !entity.isPassenger();
+		if (!this.skis$stanceProbed) {
+			this.skis$stanceProbed = true;
+			SkisMod.LOGGER.info("[skis] 站姿注入已生效（setupAnim 命中），穿板={}", SkisMod.isSkiFeet(living.getItemBySlot(EquipmentSlot.FEET)));
+		}
+		boolean stance = SkisMod.isSkiFeet(living.getItemBySlot(EquipmentSlot.FEET))
+				&& !living.isVisuallySwimming() && !living.isFallFlying() && !living.isPassenger();
 		// 空中站姿的混合系数（0 = 地面、1 = 空中）：只查客户端那张表，一次 map 查询、null 安全。
 		// 只有两个值：这一趟腾空里起过跳（jumpedThisAir）＝ 1（缩一点点），其余一切 ＝ 0（地面姿势）。
 		// 不再看离地高度、也没有渐变（那条路已删，见 SkiAir.airPoseBlend 的 javadoc）。
 		// 非 Avatar（僵尸 / 护甲模型等）与远端玩家都没有状态 → 0（＝按地面姿势渲染，已知限制同上）。
 		int entityId = entity.getId();
 		float airBlend = entityId >= 0 ? SkiAir.airPoseBlend(entityId) : 0.0F;
-		boolean board = entity.getItemBySlot(EquipmentSlot.FEET).getItem() == SkisMod.SNOWBOARD;
+		boolean board = living.getItemBySlot(EquipmentSlot.FEET).getItem() == SkisMod.SNOWBOARD;
 		// 双板「转向侧倾」的平滑系数（+1 向左倾 / -1 向右倾 / 0 站姿）。
 		// 只有双板读它（单板那条路一点不动）；非 Avatar / 远端玩家 / 表里没记录 → 0 ＝ 地面站姿。
 		float lean = stance && !board && entityId >= 0 ? AlpineSkiControl.turnLean(entityId) : 0.0F;
 		// 蹲行优先：蹲着的时候整段「转向姿势」都不写（躯干 / 头保持原版弯腰）。
-		float turn = entity.isCrouching() ? 0.0F : lean;
+		float turn = living.isCrouching() ? 0.0F : lean;
 		// 外侧腿：整条（大腿 → 雪鞋 → 板）绕髋侧倒（双板专属，与上身侧倾<b>同一个系数、同一个开关</b>）。
 		// 单板 / 蹲行 / 非 avatar → 0；内侧腿恒 0（屈膝站姿一字不改）。
-		boolean legTilt = stance && !board && !entity.isCrouching() && entityId >= 0;
+		boolean legTilt = stance && !board && !living.isCrouching() && entityId >= 0;
 		float rightTilt = legTilt ? AlpineSkiControl.legTiltRadians(entityId, true) : 0.0F;
 		float leftTilt = legTilt ? AlpineSkiControl.legTiltRadians(entityId, false) : 0.0F;
 		float rightBend = legTilt ? AlpineSkiControl.legBendScale(entityId, true) : 1.0F;
@@ -180,7 +189,7 @@ public abstract class HumanoidModelMixin {
 
 		// 手臂：拿滑雪杖的那只手播一次撑杖、另一只手按板块摆固定姿势（见下面 freeArmXrot / freeArmRoll：
 		// 双板没拿杖的手向前抬 14°，单板只向两侧抬 16°）
-		if (!entity.isUsingItem()) {
+		if (!living.isUsingItem()) {
 			float armRot = ARM_REST;   // 默认：杖放低一点（不举到最高）
 			if (entity == Minecraft.getInstance().player) {
 				int left = SkiState.swingLeft(entity.getId());
@@ -201,13 +210,13 @@ public abstract class HumanoidModelMixin {
 				}
 			}
 			// 手端稍稍向外（正负对称）→ 垂下来的杖是平行线，不会向内倾、穿到腿上
-			if (entity.getMainHandItem().getItem() == SkisMod.SKI_POLE) {
+			if (living.getMainHandItem().getItem() == SkisMod.SKI_POLE) {
 				poseArm(self.rightArm, armRot, ARM_OUTWARD_ROLL);
 			} else {
 				// 没拿杖的手：抬起（双板＝向前 + 向两侧，单板＝只向两侧），否则会走原版的走路摆臂
 				poseArm(self.rightArm, freeArmXrot(board), freeArmRoll(board));
 			}
-			if (entity.getOffhandItem().getItem() == SkisMod.SKI_POLE) {
+			if (living.getOffhandItem().getItem() == SkisMod.SKI_POLE) {
 				poseArm(self.leftArm, armRot, -ARM_OUTWARD_ROLL);
 			} else {
 				poseArm(self.leftArm, freeArmXrot(board), -freeArmRoll(board));
@@ -219,7 +228,7 @@ public abstract class HumanoidModelMixin {
 		// 其余腾空 airBlend = 0 ＝地面值（落地那一 tick 立刻回地面值）；蹲行优先，躯干 / 头仍保持原版。
 		// 单板按 W / S 的“整个人 + 板一起倾”不在模型里做 —— 板是独立提交的模型，只改部件它不跟，
 		// 统一在 EntityTiltMixin 里转整个 poseStack。
-		if (!entity.isCrouching()) {
+		if (!living.isCrouching()) {
 			self.body.xRot = Mth.lerp(airBlend, SkiStance.SQUAT_BODY_LEAN, SkiStance.SQUAT_BODY_LEAN_AIR);   // 躯干前压（与腿的后倾配对＝屈身）
 			self.head.xRot = SkiStance.SQUAT_HEAD_PITCH;   // 头随上身略前低（只在站姿生效分支里写）
 		}
