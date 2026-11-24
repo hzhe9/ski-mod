@@ -65,7 +65,8 @@ public final class GlideSteering {
 			return null;   // 单板：人板一体站定，按键不参与方向
 		}
 		// 双板：W 前进 / S 刹车或后退（沿**身体前方**），A / D 只转身体
-		// （身体朝向由 AlpineSkiControl.BODY_YAW 持有，客户端与服务端每 tick 各转一步；**视角完全不跟**）。
+		// （身体朝向由 AlpineSkiControl.BODY_YAW 持有，客户端与服务端每 tick 各转一步；**客户端视角跟着一起转**，
+		// 同速同向 —— 由 client/SkiViewSmoothing 按帧写 yRot，这一份「视角跟转」不影响服务端的方向判定）。
 		// 这里只回答「想往哪个方向」：
 		//   W        → 沿身体前方；
 		//   S 且还在往前滑（速度与身体同向）→ 返回 null ＝ 交给 SkiGlide 的刹车分支减速，**不拨方向**；

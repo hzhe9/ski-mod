@@ -14,8 +14,11 @@ import net.minecraft.world.phys.Vec3;
  * 允许共用的只有“平台级”的东西（{@link SkisMod} 的物品判定、{@link SkiGlide} 的 tick 循环骨架）。
  * 以后调双板的手感只改这里，不会碰到单板。
  *
- * <p><b>朝向</b>：A / D 只转<b>身体朝向</b>
+ * <p><b>朝向</b>：A / D 转<b>身体朝向</b>
  * （{@code BODY_YAW} 锁表，每 tick {@link #TURN_RATE_DEGREES} 度），滑行方向跟身体走。
+ * <b>视角跟着一起转、同速同向</b>（用户 2026-11-24 的要求）：客户端每 tick 把 A / D 实际写入量交给
+ * {@code client/SkiViewSmoothing}，由它按帧把 {@code yRot} 一起转 —— 鼠标那点「视角相对身体」的偏角原样保留，
+ * 不强制视角朝模型正前方，也不要求视角与速度方向一致。服务端只写自己的 {@code BODY_YAW}，不碰视角。
  * 和单板一样是「锁住 + 按键转」，区别是双板的 W / S 仍然沿身体前后滑（单板的 W / S 只改姿态）。
  *
  * <p><b>按 W 时身体朝视角转</b>：{@link #turnTowardView} 每 tick 把身体朝视角方向拨
@@ -36,8 +39,9 @@ import net.minecraft.world.phys.Vec3;
  * 一点都不改（不然下落加速会沿转身后的新朝向叠加）。<b>与单板的 {@code SnowboardControl#alignCarveHeading}
  * 完全独立</b>（各一套表、各一个方法，互相不借用）。
  *
- * <p><b>视角</b>：<b>不限位</b>（与单板同一套，见 {@code client/SkiViewSmoothing}）—— 鼠标能转满一圈、背后也能看，
- * 视角在世界坐标里不动、身体在下面转。限的只是<b>头模型</b>：渲染出来的那颗头相对身体朝向硬夹在
+ * <p><b>视角</b>：<b>不限位</b>（与单板同一套，见 {@code client/SkiViewSmoothing}）—— 鼠标能转满一圈、背后也能看。
+ * <b>按 A / D 转身时视角跟着转同样多</b>（同速同向，见上），其它时候视角在世界坐标里不动、身体在下面转。
+ * 限的只是<b>头模型</b>：渲染出来的那颗头相对身体朝向硬夹在
  * ±{@code HEAD_MODEL_LIMIT_DEGREES} 90°（{@link SnowboardControl#headModelOffset}，两块板共用同一套无状态现算）。
  * 曾经有一条 {@code VIEW_LIMIT_DEGREES} 把<b>视角</b>夹在身体左右各 90°，用户 2026-11-18 要求改成单板那套之后已删除。
  */
@@ -388,7 +392,10 @@ public final class AlpineSkiControl {
 	 * 按输入转身体一步（+1 左 / -1 右 / 0 不转），返回新朝向。
 	 *
 	 * <p>MC 的水平朝向向量是 {@code (-sin yaw, cos yaw)}：<b>yaw 增大 ＝ 向右转</b>，
-	 * 所以按 A（左）要<b>减</b>、按 D（右）要加。这里<b>只动身体朝向</b>，视角一律不碰。
+	 * 所以按 A（左）要<b>减</b>、按 D（右）要加。这里<b>只动身体朝向</b>，一个字的视角都不写。
+	 * <b>客户端视角跟着转是调用点的事</b>：{@code SkisClient} 拿这里前后两次 {@link #bodyYaw} 的差交给
+	 * {@code client/SkiViewSmoothing}（{@code noteBodyInputTurn}），由它按帧把 {@code yRot} 同量转过去 ——
+	 * 所以「模型转多少、视角就转多少」，而本类（含服务端那一端）仍然只认 {@code BODY_YAW}。
 	 *
 	 * @param clientSide 写哪一端那张表（{@code SkisClient} 传 {@code true}、{@link SkiGlide} 传 {@code false}）
 	 */

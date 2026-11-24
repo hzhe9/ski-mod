@@ -108,8 +108,9 @@ public class SkisClient {
 	 * 每个玩家这一 tick 的运动结算（远端玩家只写朝向、不写速度）。
 	 */
 	private static void tickMotion(Minecraft client, LocalPlayer self) {
-		// 双板：A / D 只转**身体**（AlpineSkiControl.BODY_YAW），W 时身体再朝视角追 4.8°/tick；视角由鼠标转、
-		// **不限位**（与单板同一套，client/SkiViewSmoothing 的单一 headOffset 状态；原 client/SkiSteering 已删）。
+		// 双板：A / D 转**身体**（AlpineSkiControl.BODY_YAW）**并带着视角一起转**（SkiViewSmoothing.noteBodyInputTurn
+		// → 按帧写 yaw，同速同向）；W 时身体再朝视角追 4.8°/tick（这一份视角不跟）。
+		// 视角本身仍由鼠标管、**不限位**（与单板同一套，client/SkiViewSmoothing 的单一 headOffset 状态；原 client/SkiSteering 已删）。
 		for (Player player : client.level.players()) {
 			tickPlayerMotion(player, self);
 		}
@@ -169,11 +170,18 @@ public class SkisClient {
 				sendBoardAxis(self, yaw);
 			}
 		} else {
-			// ——— 双板：A / D 转身体 4.0°/tick，W 再朝视角方向补 4.8°/tick ———
-			// 视角本身仍由鼠标管（第三人称不限位、第一人称 ±90°，见 client/SkiViewSmoothing），
-			// 这里只写身体朝向，与服务端同一条规则
+			// ——— 双板：A / D 转身体 5.0°/tick，W 再朝视角方向补 4.8°/tick ———
+			// A / D 转出来的这一份视角也跟着转（同速同向）：这里把 turnBody 实际写入量记给
+			// client/SkiViewSmoothing，由它按帧把视角一起转（mouse 给的相对偏角原样保留）。
+			// 视角本身仍由鼠标管（第三人称不限位、第一人称 ±90°）。
+			// 「W 追视角」那一份不记 —— 视角若跟着它转，身体永远追不上视角、会越转越快。
 			AlpineSkiControl.ensureLocked(player.getId(), player.getYRot(), true);
+			float bodyBefore = AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true);
 			AlpineSkiControl.turnBody(player.getId(), player.getYRot(), SnowboardControl.sideSign(keys), true);
+			if (player == self) {
+				SkiViewSmoothing.noteBodyInputTurn(Mth.wrapDegrees(
+						AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true) - bodyBefore));
+			}
 			// <b>W 与 A / D 同时按：两个都生效</b> —— W 照旧前进（前后分量一点都不清），只是这一 tick
 			// <b>不追视角</b>。追视角是 4.8°/tick，比 A / D 的 4.0°/tick 还大：两个一起写同一张
 			// BODY_YAW 时，视角偏角换个符号就把 A / D 抵消掉、甚至反着转（「按着 W 时 D 不起作用」）。
