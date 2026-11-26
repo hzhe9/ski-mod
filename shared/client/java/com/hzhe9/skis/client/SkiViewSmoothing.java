@@ -70,6 +70,20 @@ public final class SkiViewSmoothing {
 	/** 「这一段身体没转」的死区（度）：本段转角小于它就认为与 A / D 无关，{@link #followFraction} 直接 0。 */
 	private static final float BODY_STEP_EPSILON = 1.0E-4F;
 
+	/**
+	 * <b>视角跟转角速度的加速度上限</b>（度 / 秒²，<b>1200</b>）：视角不是一按键就满速、一松手就急停，
+	 * 而是用 <b>100°/s ÷ 1200°/s² ≈ 0.083 s</b> 加到当前转速（A / D 的单键转速是 5°/tick ＝ 100°/s），
+	 * 松手时同样在 0.083 s 内减到 0 —— 起停都有个很短的"加速 / 收尾"过程（用户 2026-11-24 的要求：
+	 * 「视角会突然转动、没有逐渐加速的过程，哪怕这个过程很短也可以」）。
+	 *
+	 * <p>这条只限<b>视角</b>，身体仍然每 tick 走满 {@code TURN_RATE_DEGREES}：所以转弯期间视角会比身体<b>落后</b>
+	 * 大约 {@code 100² / (2 × 1200) ≈ 4°}，松手后再走完这 4° 收尾 —— 稳态转速仍与身体相同，收尾后回到同一基准。
+	 */
+	private static final float VIEW_FOLLOW_ACCEL_DEG_PER_SEC2 = 1200.0F;
+
+	/** 单帧 dt 上限（tick）：掉帧时别让一帧里"补"出一大坨转角（1 tick ＝ 50 ms）。 */
+	private static final float MAX_FRAME_DT_TICKS = 1.0F;
+
 	/** 上一 tick 的身体朝向（本段插值的起点）。 */
 	private static float bodyPrev;
 	/** 上一帧看到的身体朝向（用来判断 tick 有没有翻页）。 */
@@ -103,6 +117,14 @@ public final class SkiViewSmoothing {
 	 * 同一 tick 里两种都发生时按比例分（两条路互斥，只是留个能对上的口径）。
 	 */
 	private static float followFraction;
+	/**
+	 * <b>视角当前的跟转角速度</b>（度 / 秒）：不是直接取身体的，而是按
+	 * {@link #VIEW_FOLLOW_ACCEL_DEG_PER_SEC2} 加速 / 减速逼近 → 起停都有很短的一段"逐渐"过程。
+	 * 静止时恒 {@code 0}。
+	 */
+	private static float followRate;
+	/** 上一帧的 {@code partialTick}（用来现算帧间隔 dt，不依赖各版本不同的 delta tracker API）。 */
+	private static float lastPartialTick = Float.NaN;
 
 	/** 插值状态是否有效（脱板、骑乘、换板、换世界都要重新起算）。 */
 	private static boolean tracked;
@@ -141,6 +163,14 @@ public final class SkiViewSmoothing {
 				? SnowboardControl.bodyYaw(player.getId(), player.getYRot(), true)
 				: AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true);
 
+		// ——— 是不是「新的一 tick」 ———
+		// 插值段的起点必须按 <b>tick</b> 推进，不能按「身体值变没变」推进：
+		// 松手后身体不再变，旧写法（只在 bodyNow != bodyLast 时更新 bodyPrev）会把起点永远停在最后一次
+		// 变化前的旧值，于是 bodyRender 每个 tick 都从旧值往新值插一遍 —— 镜头每 tick 来回抖（实测的「松手就卡顿」）。
+		// 判据用 partialTick 翻页（每帧本来就拿到它）：翻页即新 tick；bodyNow 变了也当作翻页（兜底漏判）。
+		boolean newTick = Float.isNaN(lastPartialTick)
+				|| partialTick < lastPartialTick
+				|| bodyNow != bodyLast;
 		if (!tracked || trackedId != player.getId() || trackedSnowboard != snowboard) {
 			// 刚穿板 / 换了另一块板 / 换了玩家：从当前视角接手，避免视角跳变
 			bodyPrev = bodyNow;
@@ -152,11 +182,12 @@ public final class SkiViewSmoothing {
 			// 新的一段：上一段留下的「A / D 转角」不能带进视角比例里（否则接手那一帧视角会凭空扭一下）
 			bodyInputStep = 0.0F;
 			followFraction = 0.0F;
+			followRate = 0.0F;
 			tracked = true;
 			trackedId = player.getId();
 			trackedSnowboard = snowboard;
-		} else if (bodyNow != bodyLast) {
-			bodyPrev = bodyLast;   // 身体转过一次：上一帧的值就是本段的插值起点
+		} else if (newTick) {
+			bodyPrev = bodyLast;   // 上一 tick 结束时身体停在哪 = 本段插值的起点（身体没动时两者相等，不抖）
 			bodyLast = bodyNow;
 			// ——— 这一段里有多少是 A / D 转出来的 ———
 			// bodyInputStep 是本段内各 tick 由 turnBody 累加的写入量，tickStep 是这一段身体总共转了多少；
@@ -172,11 +203,25 @@ public final class SkiViewSmoothing {
 
 		// 身体这一帧转了多少：由 A / D 转出来的那一份（followFraction）视角跟着一起转，
 		// 剩下的（身体追视角）才从 offset 里扣掉 —— 视角因此留在世界坐标里不动（只听鼠标）。
-		// 于是按 A / D 时「模型转多少、视角就转多少」（用户 2026-11-24 的要求），而按 W 追视角时
-		// 视角照旧不动、身体在下面转过去，两条路互不干扰。
 		float bodyStep = Mth.wrapDegrees(bodyRender - renderLast);
 		renderLast = bodyRender;
-		float followStep = bodyStep * followFraction;
+		// ——— 视线跟转的「加速 / 收尾」 ———
+		// 想要的一帧转角是 bodyStep × followFraction；但视角不是硬套这个量，而是把它换算成角速度，
+		// 让自己的角速度按 VIEW_FOLLOW_ACCEL_DEG_PER_SEC2 逼近它：
+		//   按下 → 转速从 0 线性加到 100°/s（≈0.083 s），松手 → 同样线性减到 0；
+		//   稳态时两者转速相同（视角只是比身体落后约 4°，松手后收尾对齐）。
+		float dt = frameDeltaSeconds(partialTick);
+		float desired = bodyStep * followFraction;
+		float followStep;
+		if (dt <= 0.0F) {
+			// 同一毫秒内的重复帧 / 拿不到 dt：不做加减速，本帧按身体给的量原样跟（不丢转角）
+			followStep = desired;
+		} else {
+			float desiredRate = desired / dt;
+			followRate += Mth.clamp(desiredRate - followRate,
+					-VIEW_FOLLOW_ACCEL_DEG_PER_SEC2 * dt, VIEW_FOLLOW_ACCEL_DEG_PER_SEC2 * dt);
+			followStep = followRate * dt;
+		}
 		headOffset = limitView(Mth.wrapDegrees(headOffset - (bodyStep - followStep)));
 
 		// ——— 整个模组里唯一一处「按帧写视角」 ———
@@ -253,6 +298,27 @@ public final class SkiViewSmoothing {
 		headOffset = Mth.wrapDegrees(headOffset + applied);
 	}
 
+	/**
+	 * 本帧的帧间隔（秒），由 {@code partialTick} 的增量现算。
+	 *
+	 * <p><b>为什么不读 delta tracker</b>：两个分支（1.20.1 / 26.2）的帧时间 API 名字不一样
+	 * （{@code getFrameTime()} vs {@code getDeltaTracker()}），而 {@link #frame} 本来就拿到了相机用的那个
+	 * {@code partialTick}（tick 内插值 0…1）—— 两帧之差 × 1/20 秒就是帧间隔，跨 tick 翻页时补 1。
+	 * 掉帧 / 卡顿时单帧最多按 {@link #MAX_FRAME_DT_TICKS} 算，免得一帧里"补"出一大坨转角。
+	 */
+	private static float frameDeltaSeconds(float partialTick) {
+		float last = lastPartialTick;
+		lastPartialTick = partialTick;
+		if (!Float.isFinite(partialTick) || !Float.isFinite(last)) {
+			return 0.0F;
+		}
+		float dtTicks = partialTick - last;
+		if (dtTicks < 0.0F) {
+			dtTicks += 1.0F;   // 这一帧跨过了一次 tick 翻页
+		}
+		return Mth.clamp(dtTicks, 0.0F, MAX_FRAME_DT_TICKS) / 20.0F;
+	}
+
 	/** 脱板 / 骑乘 / 换世界 / 换板时清状态：下一次 {@link #frame} 会按当时的视角重新起算。 */
 	public static void reset() {
 		tracked = false;
@@ -263,6 +329,8 @@ public final class SkiViewSmoothing {
 		turnStart = Float.NaN;
 		bodyInputStep = 0.0F;
 		followFraction = 0.0F;
+		followRate = 0.0F;
+		lastPartialTick = Float.NaN;
 	}
 
 	/**
