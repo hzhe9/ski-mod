@@ -303,8 +303,9 @@ public final class AlpineSkiControl {
 	private static final double CRASH_DAMAGE_MAX = 4.0D;
 	/**
 	 * <b>双板：净落奖励</b>（水平速度倍率，<b>1.15</b>）：这一趟真的翻过（落地角度 ≠ 0 mod 360）
-	 * 且干净落地时，水平速度 ×1.15，再按 {@link #MAX_SPEED} 封顶 —— 「翻完正中落地 → 瞬间窜一下」
-	 * （用户 2026-11-24）。判据与写法在 {@link SkiAir#applyLanding}（只在服务端写一次）。
+	 * 且干净落地时，水平速度 ×1.15，<b>多出来的那一份在 3 秒内线性衰减到 0</b>（相当于一小段冲刺，
+	 * 衰退期间允许短暂超过 {@link #MAX_SPEED}）—— 用户 2026-11-24 由「一次性瞬间加速」改成本条。
+	 * 判据与写法在 {@link SkiAir#applyLanding}、衰减在 {@code SkiGlide}（只在服务端写）。
 	 * 想更猛改 1.25，想几乎没有感觉改 1.08，{@code 1.0} ＝ 关闭。
 	 */
 	private static final double FLIP_LANDING_BOOST = 1.15D;

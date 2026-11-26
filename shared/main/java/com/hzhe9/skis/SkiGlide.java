@@ -356,14 +356,75 @@ public final class SkiGlide {
 
 	/** 把水平速度压到 {@link GlideSteering#maxGlideSpeed(ServerPlayer)} 以内（垂直分量不动）。 */
 	private static void clampToMaxSpeed(ServerPlayer player) {
-		// 上限按板取（单板 / 双板各自一个值）
+		// 上限按板取（单板 / 双板各自一个值）；净落冲刺期间允许临时超出这一份（见 DASH）
 		Vec3 motion = player.getDeltaMovement();
 		double speed = motion.horizontalDistance();
-		double max = GlideSteering.maxGlideSpeed(player);
+		double max = GlideSteering.maxGlideSpeed(player) + dashExtra(player.getId());
 		if (speed > max) {
 			double keep = max / speed;
 			player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
 		}
+	}
+
+	// ---------------------------------------------------------------- 净落冲刺（只服务端）
+
+	/** 净落冲刺的持续时间（tick）：<b>60 ＝ 3 秒</b>，额外速度在这段时间里<b>线性</b>褪到 0。 */
+	public static final int DASH_TICKS = 60;
+
+	/**
+	 * 实体 id → <b>还没褪掉的「冲刺额外速度」</b>（格/tick）。
+	 *
+	 * <p>由 {@link SkiAir#applyLanding} 在「这一趟翻过 + 干净落地」时通过 {@link #startDash} 起一次；
+	 * 每 tick 由 {@link #applyMomentum} 褪掉 {@code 初值 / }{@link #DASH_TICKS}（固定步长 ＝ 线性衰减，
+	 * 正好 3 秒到 0），同时把这份量加进速度上限与动量上限，所以冲刺期间可以<b>临时超过</b>该板的速度上限，
+	 * 随着额外速度褪干净，上限自己回到原值。
+	 *
+	 * <p>只在服务端写（速度权威在服务端），脱板 / 断线 / 换世界由 {@link #forgetPhysics} 清掉。
+	 */
+	private static final IdMap<Double> DASH = new IdMap<>();
+
+	/** 实体 id → 冲刺每 tick 褪掉多少（格/tick）＝ 起跳那一刻 {@code 额外速度 / DASH_TICKS}，固定不变。 */
+	private static final IdMap<Double> DASH_STEP = new IdMap<>();
+
+	/** 起一次净落冲刺：{@code extraSpeed}（格/tick）在 {@link #DASH_TICKS} 内线性褪到 0。 */
+	public static void startDash(ServerPlayer player, double extraSpeed) {
+		if (player == null || !(extraSpeed > 1.0E-6D) || !Double.isFinite(extraSpeed)) {
+			return;
+		}
+		int id = player.getId();
+		// 已经在冲刺里就取更猛的那一份（连续两次净落取较大者，不叠加成 2 倍），斜率重新按剩余时间摊
+		double remaining = Math.max(DASH.getOrDefault(id, 0.0D), extraSpeed);
+		DASH.put(id, remaining);
+		DASH_STEP.put(id, remaining / DASH_TICKS);
+	}
+
+	/** 这个 id 当前还没褪掉的冲刺额外速度（格/tick）；没有冲刺＝0。 */
+	public static double dashExtra(int entityId) {
+		return DASH.getOrDefault(entityId, 0.0D);
+	}
+
+	/**
+	 * 褪掉本 tick 的那一份，返回要扣掉的量（格/tick）；没有冲刺返回 0。
+	 *
+	 * <p>扣的量由调用方<b>同时</b>从动量与玩家实际速度里减掉：只扣速度会被下一 tick 的动量托回去，
+	 * 只扣动量则玩家自己滑得更快、速度迟迟不掉。两边同扣，速度才按 3 秒的斜率平滑掉下来。
+	 */
+	private static double takeDashStep(int entityId) {
+		double remaining = DASH.getOrDefault(entityId, 0.0D);
+		if (remaining <= 1.0E-6D) {
+			DASH.remove(entityId);
+			DASH_STEP.remove(entityId);
+			return 0.0D;
+		}
+		double step = Math.min(remaining, DASH_STEP.getOrDefault(entityId, remaining));
+		double left = remaining - step;
+		if (left <= 1.0E-6D) {
+			DASH.remove(entityId);
+			DASH_STEP.remove(entityId);
+		} else {
+			DASH.put(entityId, left);
+		}
+		return step;
 	}
 
 	/**
@@ -394,6 +455,19 @@ public final class SkiGlide {
 		boolean carving = board && SnowboardControl.isCarving(id, keys, speed);
 		// 动量先托住当前速度：两条分支原本各写一次这一句，提到分派之前（早退路径不读它，等价）
 		momentum = Math.max(momentum, speed);
+		// 净落冲刺：这一 tick 从「动量」与「实际速度」里同时褪掉一份（固定步长＝线性，DASH_TICKS 内到 0）。
+		// 只扣一边不行：只扣速度会被下一 tick 的动量托回去，只扣动量则玩家自己滑得更快、速度迟迟不掉。
+		double dashStep = takeDashStep(id);
+		if (dashStep > 0.0D) {
+			momentum = Math.max(0.0D, momentum - dashStep);
+			if (speed > dashStep) {
+				double keep = (speed - dashStep) / speed;
+				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+				motion = player.getDeltaMovement();
+				speed = motion.horizontalDistance();
+				player.hurtMarked = true;
+			}
+		}
 		Double decay = board
 				? applyMomentumSnowboard(player, id, motion, speed, keys, carving)
 				: applyMomentumSkis(player, id, motion, speed, momentum, keys);
@@ -418,7 +492,8 @@ public final class SkiGlide {
 		//    **摩擦后**的速度（雪面 0.546×入场），所以动量永远爬不回入场速度 —— 整段弯里每次撞墙都停在
 		//    0.30，一自由就跳回 0.55（0.30 ↔ 0.55 的阶跌就是这么来的），要到出弯才彻底恢复。
 		momentum *= hitDecay ? MOMENTUM_DECAY_ON_HIT : decay;
-		momentum = Math.min(momentum, GlideSteering.maxGlideSpeed(player));   // 速度上限（按板）
+		// 速度上限（按板）；冲刺期间临时放开这一份额外速度，随它褪到 0 自己回到原上限
+		momentum = Math.min(momentum, GlideSteering.maxGlideSpeed(player) + dashExtra(id));
 
 		if (momentum < MOMENTUM_MIN) {
 			MOMENTUM.remove(id);
@@ -671,6 +746,9 @@ public final class SkiGlide {
 		DESCEND_ACCUM.remove(id);
 		MOMENTUM.remove(id);
 		HIT_TICKS.remove(id);
+		// 净落冲刺也要一起丢：脱板 / 断线之后不能再拿着上一段的速度
+		DASH.remove(id);
+		DASH_STEP.remove(id);
 	}
 
 	/**

@@ -270,11 +270,6 @@ public final class SkiAir {
 		public double flipLandingBoostMultiplier() {
 			return flipLandingBoostMultiplier;
 		}
-
-		/** 该板的速度上限（格/tick）：净落奖励按它封顶，不额外记一份常量。 */
-		public double maxSpeed() {
-			return maxSpeed;
-		}
 	}
 
 	/** 每个玩家的空中状态。{@code angle} / {@code prevAngle} 就是渲染插值用的那一对（对着 partialTick 取）。 */
@@ -746,22 +741,25 @@ public final class SkiAir {
 	}
 
 	/**
-	 * <b>净落奖励：翻完正中落地 → 瞬间加速一下</b>（用户 2026-11-24）。
+	 * <b>净落奖励：翻完正中落地 → 一次 3 秒的冲刺</b>（用户 2026-11-24：原来是一次性 ×1.15 的瞬时加速，
+	 * 改成「额外那份速度在 3 秒内线性衰减到 0」，相当于一小段冲刺）。
 	 *
 	 * <p>判据两条，任一不满足就一点速度都不动：
 	 * <ol>
 	 *   <li>{@code tuning.flipLandingBoostMultiplier() > 1.0}（关掉时传 1.0）；</li>
 	 *   <li><b>这一趟真的翻过</b> —— 落地角度与直立的最小角距 {@code ≠ 0}。从没转过的人落地角度恒为 0
 	 *       （角度每 tick 加 {@code FLIP_DEGREES_PER_TICK} 16°，0 只出现在没开翻的情形），所以
-	 *       「纯滑落 / 走下台阶 / 小跳落地」不会被奖励。曾经的完整一圈（0 mod 360）也按此判，
+	 *       「纯滑落 / 走下台阶 / 小跳落地」不会被奖励。翻满一圈（0 mod 360）也按此判，
 	 *       但因为 360 不是 16 的整数倍，实际上翻满一圈落地读到的总是 {…, 344, 352, 8, 16, …} 这类值。</li>
 	 * </ol>
 	 *
-	 * <p>只改<b>水平分量</b>（{@code y} 与大小之外的一切都不碰）：乘上倍率后按该板 {@link Tuning#maxSpeed()}
-	 * 封顶，差量小于 1e-6 / 已经在封顶时干脆不写 —— 不为了 0.001 的速度差每 tick 一次 {@code hurtMarked}。
-	 * 写完置 {@code hurtMarked = true}（不 setPos）：客户端才吃得到这一下，与摔倒降速同一条路。
+	 * <p>落地当 tick 先把水平速度 ×{@code multiplier}（只改水平分量，{@code y} 不动），再把这份
+	 * <b>额外速度</b>交给 {@link SkiGlide#startDash}：它在 {@link SkiGlide#DASH_TICKS}（3 秒）内被逐 tick
+	 * 线性扣掉，同时 {@code SkiGlide} 的速度上限也临时放开同样多 —— 所以冲刺期间可以短暂超过该板的速度上限，
+	 * 3 秒后那一刻的加成正好归零、上限也回到原值。
 	 *
-	 * <p><b>只在服务端</b>（{@link #applyLanding}）：与摔下降速同口径 —— 客户端速度是预测值，
+	 * <p>写完置 {@code hurtMarked = true}（不 setPos）：客户端才吃得到这一下，与摔倒降速同一条路。
+	 * <b>只在服务端</b>（{@link #applyLanding}）：与摔下降速同口径 —— 客户端速度是预测值，
 	 * 本地再写一遍会和这一份同步打架。
 	 */
 	private static void boostFlipLanding(ServerPlayer player, double angleDegrees, Tuning tuning) {
@@ -777,13 +775,12 @@ public final class SkiAir {
 		if (before < 1.0E-6D) {
 			return;   // 几乎没速度：没有可放大的东西
 		}
-		double after = Math.min(before * multiplier, tuning.maxSpeed());
-		if (after - before < 1.0E-6D) {
-			return;   // 已经在上限：别白写一次 hurtMarked
-		}
+		double after = before * multiplier;
 		double scale = after / before;
 		player.setDeltaMovement(motion.x * scale, motion.y, motion.z * scale);
 		player.hurtMarked = true;
+		// 额外的那一份不在落地这一 tick 留下永久收益：交给 SkiGlide 在 3 秒内逐 tick 线性扣回
+		SkiGlide.startDash(player, after - before);
 	}
 
 	/**
