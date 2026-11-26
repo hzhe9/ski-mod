@@ -671,7 +671,9 @@ public final class SkiGlide {
 		if (hit == null) {
 			return isOnSnowOrIce(level, entity.blockPosition()) ? 0.0D : Double.MAX_VALUE;
 		}
-		if (!isSnowOrIceAt(level, hit.getBlockPos())) {
+		// 用 isSnowLanding（脚下 ±2 格任一格是雪/冰）而不是只认命中那一格：薄雪层没有碰撞箱时
+		// 射线会穿过它、打在下面的草 / 石头上了，只认命中格会把「站在薄雪上」判成「不是雪面」。
+		if (!isSnowLanding(level, hit.getBlockPos())) {
 			return Double.MAX_VALUE;
 		}
 		return entity.position().y - hit.getLocation().y;
