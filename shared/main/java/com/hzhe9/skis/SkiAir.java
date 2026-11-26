@@ -154,12 +154,19 @@ public final class SkiAir {
 		private final int crashStunTicks;
 		/** 摔倒扣血上限（0 = 关闭）。 */
 		private final double crashDamageMax;
+		/**
+		 * <b>净落奖励</b>：这一趟<b>真的翻过</b>（落地角度 ≠ 0 mod 360）且干净落地时，水平速度乘上这个值
+		 * （再夹到 {@link #maxSpeed} 封顶）—— 「翻完正中落地 → 瞬间窜一下」（用户 2026-11-24）。
+		 * {@code ≤ 1.0} ＝ 关闭。只在服务端 {@link SkiAir#applyLanding} 里写一次。
+		 */
+		private final double flipLandingBoostMultiplier;
 
 		public Tuning(double[] powerBySpeedLut, double jumpMaxHeight,
 				int coyoteTicks, int jumpBufferTicks, int jumpCooldownTicks, double maxSpeed,
 				double flipMinSpeed,
 				double flipDegreesPerTick, int flipHoldDelayTicks, double flipLandingToleranceDegrees,
-				double crashSpeedMultiplier, int crashStunTicks, double crashDamageMax) {
+				double crashSpeedMultiplier, int crashStunTicks, double crashDamageMax,
+				double flipLandingBoostMultiplier) {
 			if (powerBySpeedLut == null || powerBySpeedLut.length < 2) {
 				throw new IllegalArgumentException("powerBySpeedLut 至少要 2 个点（线性插值两端）");
 			}
@@ -176,6 +183,7 @@ public final class SkiAir {
 			this.crashSpeedMultiplier = crashSpeedMultiplier;
 			this.crashStunTicks = crashStunTicks;
 			this.crashDamageMax = crashDamageMax;
+			this.flipLandingBoostMultiplier = flipLandingBoostMultiplier;
 		}
 
 		/**
@@ -256,6 +264,16 @@ public final class SkiAir {
 		/** 摔倒扣血上限（0 = 关闭）。 */
 		public double crashDamageMax() {
 			return crashDamageMax;
+		}
+
+		/** 净落奖励倍率（{@code ≤ 1.0} ＝ 关闭）。 */
+		public double flipLandingBoostMultiplier() {
+			return flipLandingBoostMultiplier;
+		}
+
+		/** 该板的速度上限（格/tick）：净落奖励按它封顶，不额外记一份常量。 */
+		public double maxSpeed() {
+			return maxSpeed;
 		}
 	}
 
@@ -705,6 +723,8 @@ public final class SkiAir {
 		}
 		boolean clean = isCleanLanding(angleDegrees, tuning);
 		if (clean) {
+			// 净落：这一趟真的翻过就奖励一次瞬间加速（用户 2026-11-24），其余什么都不做
+			boostFlipLanding(player, angleDegrees, tuning);
 			return true;
 		}
 		AirState state = state(player);
@@ -726,6 +746,47 @@ public final class SkiAir {
 	}
 
 	/**
+	 * <b>净落奖励：翻完正中落地 → 瞬间加速一下</b>（用户 2026-11-24）。
+	 *
+	 * <p>判据两条，任一不满足就一点速度都不动：
+	 * <ol>
+	 *   <li>{@code tuning.flipLandingBoostMultiplier() > 1.0}（关掉时传 1.0）；</li>
+	 *   <li><b>这一趟真的翻过</b> —— 落地角度与直立的最小角距 {@code ≠ 0}。从没转过的人落地角度恒为 0
+	 *       （角度每 tick 加 {@code FLIP_DEGREES_PER_TICK} 16°，0 只出现在没开翻的情形），所以
+	 *       「纯滑落 / 走下台阶 / 小跳落地」不会被奖励。曾经的完整一圈（0 mod 360）也按此判，
+	 *       但因为 360 不是 16 的整数倍，实际上翻满一圈落地读到的总是 {…, 344, 352, 8, 16, …} 这类值。</li>
+	 * </ol>
+	 *
+	 * <p>只改<b>水平分量</b>（{@code y} 与大小之外的一切都不碰）：乘上倍率后按该板 {@link Tuning#maxSpeed()}
+	 * 封顶，差量小于 1e-6 / 已经在封顶时干脆不写 —— 不为了 0.001 的速度差每 tick 一次 {@code hurtMarked}。
+	 * 写完置 {@code hurtMarked = true}（不 setPos）：客户端才吃得到这一下，与摔倒降速同一条路。
+	 *
+	 * <p><b>只在服务端</b>（{@link #applyLanding}）：与摔下降速同口径 —— 客户端速度是预测值，
+	 * 本地再写一遍会和这一份同步打架。
+	 */
+	private static void boostFlipLanding(ServerPlayer player, double angleDegrees, Tuning tuning) {
+		double multiplier = tuning.flipLandingBoostMultiplier();
+		if (!(multiplier > 1.0D)) {
+			return;   // 关闭（含 NaN）：什么都不做
+		}
+		if (Math.abs(uprightOffsetDegrees(angleDegrees)) < 1.0E-9D) {
+			return;   // 这一趟没开过翻：不奖励
+		}
+		Vec3 motion = player.getDeltaMovement();
+		double before = Math.sqrt(motion.x * motion.x + motion.z * motion.z);
+		if (before < 1.0E-6D) {
+			return;   // 几乎没速度：没有可放大的东西
+		}
+		double after = Math.min(before * multiplier, tuning.maxSpeed());
+		if (after - before < 1.0E-6D) {
+			return;   // 已经在上限：别白写一次 hurtMarked
+		}
+		double scale = after / before;
+		player.setDeltaMovement(motion.x * scale, motion.y, motion.z * scale);
+		player.hurtMarked = true;
+	}
+
+	/**
 	 * 渲染用：当前翻滚角（度）按 {@code partialTick} 在「上一 tick / 本 tick」之间插值。
 	 * 没有状态（没穿板 / 还没 tick 过）返回 0 ＝不转。
 	 *
@@ -742,6 +803,24 @@ public final class SkiAir {
 			prev -= FULL_TURN_DEGREES;
 		}
 		return Mth.lerp(partialTick, (float) prev, (float) state.angle);
+	}
+
+	/**
+	 * <b>这一趟腾空是「跳起来的」且还没落地</b>吗（客户端那张表的 {@code jumpedThisAir}）。
+	 *
+	 * <p>只给<b>滑行音效</b>用（{@code client/GlideSounds}）：用户 2026-11-24 的口径是「只要跳起来了，
+	 * 不管离地多高都没声，落地后才回到 2 格规则」—— 所以这个标志是「起跳置位、真落地清零」，
+	 * 与「离地多高」无关（高度那条由 {@code GlideSounds.GROUND_RANGE} 管）。
+	 *
+	 * <p>口径与 {@link #airPoseBlend} 同一个字段：坡面抖 1~2 tick 的假贴地不算落地
+	 * （真落地要连续腾空 ≥ {@code LANDING_LOCK_MIN_AIR_TICKS}），所以跳跃中途贴面闪一下不会让声音断续。
+	 *
+	 * <p><b>已知限制</b>：只有本机玩家的客户端状态表会被写，远端玩家一律 {@code false}
+	 * （与「远端玩家不空翻 / 不侧倾」同一条限制）。
+	 */
+	public static boolean isAirborneFromJump(int entityId) {
+		AirState state = CLIENT_STATES.get(entityId);
+		return state != null && state.jumpedThisAir;
 	}
 
 	/**
