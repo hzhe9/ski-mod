@@ -646,15 +646,45 @@ public final class SkiGlide {
 	 * {@code onGround} 为假时按「1.0 格内且 vy ≤ 0」再判一次（兜坡面抖动）。
 	 */
 	public static double groundDistance(Entity entity, double range) {
+		BlockHitResult hit = groundHit(entity, range);
+		if (hit == null) {
+			return Double.MAX_VALUE;
+		}
+		return entity.position().y - hit.getLocation().y;
+	}
+
+	/**
+	 * <b>脚底到下方雪 / 冰面的距离</b>（格）：往下 {@code range + 0.1} 格内命中的方块<b>本身是雪 / 冰</b>
+	 * 才算数，否则返回 {@link Double#MAX_VALUE}。
+	 *
+	 * <p>滑行声用它（{@code GlideAudioGate.isGliding}）：<b>声音的门槛是「离雪面多近」，而不是「脚下这一格
+	 * 是不是雪」</b> —— 用户 2026-11-24 的要求是「离雪面 2 格以内都算在滑、超过 2 格才没声」，
+	 * 而 {@link #isOnSnowOrIce} 看的是<b>脚底那一格</b>：人离地 1.5 格时脚下是空气、它已经是假了，
+	 * 于是刚离地就断声。这里改成射线命中方块判定，离地多高都按同一个距离门槛说话。
+	 *
+	 * <p>射线打不到（贴得极近、起点已在方块内等边角情况）时退回 {@link #isOnSnowOrIce}，
+	 * 返回 0 与 {@link Double#MAX_VALUE} 二选一 —— 贴地那一档的行为与改前逐字一致。
+	 */
+	public static double snowGroundDistance(Entity entity, double range) {
+		Level level = entity.level();
+		BlockHitResult hit = groundHit(entity, range);
+		if (hit == null) {
+			return isOnSnowOrIce(level, entity.blockPosition()) ? 0.0D : Double.MAX_VALUE;
+		}
+		if (!isSnowOrIceAt(level, hit.getBlockPos())) {
+			return Double.MAX_VALUE;
+		}
+		return entity.position().y - hit.getLocation().y;
+	}
+
+	/** 往下 {@code range + 0.1} 格打一条碰撞射线；没命中返回 {@code null}。 */
+	private static BlockHitResult groundHit(Entity entity, double range) {
 		Level level = entity.level();
 		Vec3 from = entity.position();
 		Vec3 to = from.add(0.0D, -(range + 0.1D), 0.0D);
 		BlockHitResult hit = level.clip(new ClipContext(from, to,
 				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, entity));
-		if (hit.getType() != HitResult.Type.BLOCK) {
-			return Double.MAX_VALUE;
-		}
-		return from.y - hit.getLocation().y;
+		return hit.getType() == HitResult.Type.BLOCK ? hit : null;
 	}
 
 	/** 雪面的便捷重载：用玩家自己的位置。 */

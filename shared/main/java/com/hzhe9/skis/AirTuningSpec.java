@@ -2,13 +2,13 @@ package com.hzhe9.skis;
 
 /**
  * 起跳 / 空翻的<b>共享规格容器</b>：两块板（双板 {@link AlpineSkiControl}、单板 {@link SnowboardControl}）的
- * 这一组数值逐字同构 —— 13 个字段 + 一张速度→起法力查找表 + 表长校验 + 交给 {@link SkiAir.Tuning} 的构造。
+ * 这一组数值逐字同构 —— 14 个字段 + 一张速度→起法力查找表 + 表长校验 + 交给 {@link SkiAir.Tuning} 的构造。
  *
  * <p><b>这里只放结构与通用语义，不放数值</b>：每块板仍然在各自的类里写自己的常量与查找表（数值是手感的唯一
- * 事实源，也必须一处可调），构造时把 13 个值交给本类，本类负责
+ * 事实源，也必须一处可调），构造时把 14 个值交给本类，本类负责
  * <ol>
  *   <li>校验查找表长度（＝ {@link #JUMP_CURVE_SAMPLES}）：写错在这里立刻炸，别带到游戏里；</li>
- *   <li>把同样的 13 个值按固定顺序装进 {@link SkiAir.Tuning}（{@link #toTuning()}）—— 顺序写错会静默串值，
+ *   <li>把同样的 14 个值按固定顺序装进 {@link SkiAir.Tuning}（{@link #toTuning()}）—— 顺序写错会静默串值，
  *       所以只留这一处。</li>
  * </ol>
  *
@@ -85,6 +85,12 @@ public final class AirTuningSpec {
 	 * 只走 {@code hurtServer} + 现有偏移公式，不动 {@code deltaMovement} 以外的任何东西（不 setPos）。
 	 */
 	private final double crashDamageMax;
+	/**
+	 * <b>净落奖励倍率</b>：这一趟<b>真的翻过</b>（落地角度 ≠ 0 mod 360）且干净落地时，水平速度乘上它
+	 * （再按该板的 {@code MAX_SPEED} 封顶）—— 「翻完正中落地 → 瞬间窜一下」。{@code ≤ 1.0} ＝ 关闭。
+	 * 语义与判据见 {@link SkiAir#applyLanding}（只在服务端写一次）。
+	 */
+	private final double flipLandingBoostMultiplier;
 
 	/**
 	 * 收下一块板的起跳 / 空翻数值并校验（参数顺序与 {@link SkiAir.Tuning} 的构造一致，见 {@link #toTuning()}）。
@@ -95,7 +101,7 @@ public final class AirTuningSpec {
 			int coyoteTicks, int jumpBufferTicks, int jumpCooldownTicks, double maxSpeed,
 			double flipMinSpeed, double flipDegreesPerTick, int flipHoldDelayTicks,
 			double flipLandingToleranceDegrees, double crashSpeedMultiplier, int crashStunTicks,
-			double crashDamageMax) {
+			double crashDamageMax, double flipLandingBoostMultiplier) {
 		// 表长必须＝采样点数（插值步长 = 1 / (SAMPLES − 1) = 0.1）：长度写错在这里立刻炸，别带到游戏里
 		if (jumpPowerBySpeedLut.length != JUMP_CURVE_SAMPLES) {
 			throw new IllegalStateException("JUMP_POWER_BY_SPEED_LUT 应有 " + JUMP_CURVE_SAMPLES + " 点");
@@ -113,17 +119,18 @@ public final class AirTuningSpec {
 		this.crashSpeedMultiplier = crashSpeedMultiplier;
 		this.crashStunTicks = crashStunTicks;
 		this.crashDamageMax = crashDamageMax;
+		this.flipLandingBoostMultiplier = flipLandingBoostMultiplier;
 	}
 
 	/**
 	 * 装成 {@link SkiAir.Tuning}（状态机在 {@link SkiAir}，数值留在这里）。
-	 * <b>参数顺序必须与 {@link SkiAir.Tuning} 的构造逐位对齐</b> —— 这是全模组唯一一处 13 参数的装配点。
+	 * <b>参数顺序必须与 {@link SkiAir.Tuning} 的构造逐位对齐</b> —— 这是全模组唯一一处 14 参数的装配点。
 	 */
 	public SkiAir.Tuning toTuning() {
 		return new SkiAir.Tuning(
 				jumpPowerBySpeedLut, jumpMaxHeight,
 				coyoteTicks, jumpBufferTicks, jumpCooldownTicks, maxSpeed,
 				flipMinSpeed, flipDegreesPerTick, flipHoldDelayTicks, flipLandingToleranceDegrees,
-				crashSpeedMultiplier, crashStunTicks, crashDamageMax);
+				crashSpeedMultiplier, crashStunTicks, crashDamageMax, flipLandingBoostMultiplier);
 	}
 }

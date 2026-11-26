@@ -301,6 +301,13 @@ public final class AlpineSkiControl {
 	private static final int CRASH_STUN_TICKS = 20;
 	/** <b>双板</b>：摔倒扣血的上限（4.0 ＝ 偏差 180° 扣 2 颗心、90° 扣 1 颗心）；为什么用 {@code generic()} 而不是 {@code fall()} 见 {@link AirTuningSpec}。 */
 	private static final double CRASH_DAMAGE_MAX = 4.0D;
+	/**
+	 * <b>双板：净落奖励</b>（水平速度倍率，<b>1.15</b>）：这一趟真的翻过（落地角度 ≠ 0 mod 360）
+	 * 且干净落地时，水平速度 ×1.15，再按 {@link #MAX_SPEED} 封顶 —— 「翻完正中落地 → 瞬间窜一下」
+	 * （用户 2026-11-24）。判据与写法在 {@link SkiAir#applyLanding}（只在服务端写一次）。
+	 * 想更猛改 1.25，想几乎没有感觉改 1.08，{@code 1.0} ＝ 关闭。
+	 */
+	private static final double FLIP_LANDING_BOOST = 1.15D;
 
 	/**
 	 * 双板这一份起跳 / 空翻数值（状态机在 {@link SkiAir}，数值留在这里，容器、表长校验与
@@ -310,7 +317,7 @@ public final class AlpineSkiControl {
 			JUMP_POWER_BY_SPEED_LUT, JUMP_MAX_HEIGHT,
 			COYOTE_TICKS, JUMP_BUFFER_TICKS, JUMP_COOLDOWN_TICKS, MAX_SPEED,
 			FLIP_MIN_SPEED, FLIP_DEGREES_PER_TICK, FLIP_HOLD_DELAY_TICKS, FLIP_LANDING_TOLERANCE_DEGREES,
-			CRASH_SPEED_MULTIPLIER, CRASH_STUN_TICKS, CRASH_DAMAGE_MAX).toTuning();
+			CRASH_SPEED_MULTIPLIER, CRASH_STUN_TICKS, CRASH_DAMAGE_MAX, FLIP_LANDING_BOOST).toTuning();
 
 	/**
 	 * 动量每 tick 保留比例 ＝ 有效摩擦力：<b>0.998 ＝ 每 tick 保留 99.8%</b>（1 秒 −4%，半衰期 ≈ 17.3 s）；
