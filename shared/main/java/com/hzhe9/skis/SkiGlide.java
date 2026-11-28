@@ -322,21 +322,40 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * <b>穿板时的重力</b>：26.2 里重力就是属性 {@link Attributes#GRAVITY}（默认 0.08 格/tick²），
-	 * 这里把它改成「原版默认 × 该板的重力倍数」（单板 {@link SnowboardControl#gravityMultiplier()}、
-	 * 双板 {@link AlpineSkiControl#gravityMultiplier()}，各自一个值）。
+	 * <b>贴地重力倍数的下限</b>（静止时）：0.08 × 1.2 = <b>0.096</b> 格/tick²。
+	 * <p>贴地倍数随水平速度线性爬升，两块板共用这一条基准（曲线只在 {@link #groundGravityMultiplier} 一处）。
+	 */
+	private static final double GROUND_GRAVITY_MIN = 1.2D;
+	/** 贴地倍数随水平速度的爬升斜率：速度涨到基准 {@link AlpineSkiControl#maxSpeed()}（双板 0.85）时再加 0.6（1.2 → 1.8）。 */
+	private static final double GROUND_GRAVITY_SPEED_GAIN = 0.6D;
+	/** <b>贴地重力倍数的上限</b>（双板满速 0.85 格/tick 时达到）：0.08 × 1.8 = <b>0.144</b> 格/tick²。 */
+	private static final double GROUND_GRAVITY_MAX = 1.8D;
+	/** 写 GRAVITY 前的比较容差：贴地倍数每 tick 都可能随速度变，差值 ≤ 它就不写（避免每 tick 无意义覆盖）。 */
+	private static final double GRAVITY_WRITE_EPSILON = 0.0001D;
+
+	/**
+	 * <b>穿板时的重力</b>：26.2 里重力就是属性 {@link Attributes#GRAVITY}（默认 0.08 格/tick²，就是这里的基准，
+	 * 倍数 1.0 = 原版），这里把它改成「原版默认 × 倍数」。
 	 *
-	 * <p><b>贴地 / 腾空两档</b>，按 {@code player.onGround()} 二选一：
-	 * 贴地（滑行、落地压雪）用 {@code GRAVITY_MULTIPLIER}（单 1.3 / 双 1.5，下落干脆、不发飘），
-	 * 腾空（跳跃 / 坠落）用 {@code AIR_GRAVITY_MULTIPLIER}（两板 0.9 ＝ 原版 0.072，飘一点、滞空长一点）。
+	 * <p><b>贴地 / 腾空两档</b>，按 {@code player.onGround()} 二选一（<b>只有这一刀，没有「上升段 / 下落段」第三相位</b>）：
+	 * <ul>
+	 * <li><b>贴地</b>（滑行、落地压雪）：随<b>水平速度线性爬升</b> ——
+	 * {@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}，v = 当前 {@code deltaMovement} 的水平速度（格/tick）。
+	 * 静止 <b>1.2</b>（0.096 格/tick²）、双板满速 0.85 时 <b>1.8</b>（0.144）；单板满速只有 0.55，
+	 * 所以它最高只到 <b>1.588</b>（0.127 格/tick²）。<b>两块板共用这一条基准</b>：满档点是
+	 * {@link AlpineSkiControl#maxSpeed()}（0.85），所以快滑贴地更沉、慢滑不砸。</li>
+	 * <li><b>腾空</b>（跳跃 / 坠落）：各板自己的 {@code AIR_GRAVITY_MULTIPLIER}（两板 <b>0.95</b> = 0.076 格/tick²），
+	 * 比原版轻一点 —— 空中飘一点、滞空更长。</li>
+	 * </ul>
 	 *
-	 * <p><b>只在值真的变了的时候写</b>（换档、换板）：{@code setBaseValue} 是覆盖式写入，每 tick 都写一遍
-	 * 会把别人对这条属性 base 值的修改抹掉。写 GRAVITY 的地方全类只有两处 —— 这里（换档时）
-	 * 与 {@link #exitSkiAttributes}（脱板还原成进入前的原值）—— 不要另加第三个写点
-	 * （本工程踩过「两处各 clamp 一次」的坑）。
+	 * <p><b>只在值真的变了的时候写</b>（换档 / 换板 / 速度变化超过 {@link #GRAVITY_WRITE_EPSILON}）：
+	 * {@code setBaseValue} 是覆盖式写入，每 tick 都写一遍会把别人对这条属性 base 值的修改抹掉。
+	 * 因为贴地倍数现在每 tick 都可能变，写回前的比较用<b>容差 1.0E-4</b>而不是「完全相等」。
+	 * 写 GRAVITY 的地方全类只有两处 —— 这里（换档时）与 {@link #exitSkiAttributes}（脱板还原成进入前的原值）——
+	 * 不要另加第三个写点（本工程踩过「两处各 clamp 一次」的坑）。
 	 *
-	 * <p>原版重力在穿板时太轻（贴地下落像飘在空里），所以贴地取「比平时更快」这一档；
-	 * 空中则比原版还轻 —— 跳高表就是按空中的 0.072 反解的（起跳首 tick 仍读贴地档）。
+	 * <p>原版重力在穿板时太轻（贴地下落像飘在空里），所以贴地要「比平时更快」这一档；空中则比原版还轻 ——
+	 * 跳高表就是按空中的 0.076 反解的（起跳首 tick 仍读贴地档）。
 	 * （试过「贴地 / 腾空两态 + 前馈地形跟随」的控制器，实测贴太紧、会瞬间吸到下一格，
 	 * 已回退到这条重力方案 —— 别再自作主张加贴地控制。）
 	 */
@@ -347,17 +366,28 @@ public final class SkiGlide {
 		}
 		boolean board = SnowboardControl.isSnowboard(player);
 		boolean grounded = player.onGround();
-		// 贴地 → 该板的 GRAVITY_MULTIPLIER；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.9）
+		// 贴地 → 随水平速度线性爬升的倍数（两板共用一条基准）；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.95）
 		double multiplier = grounded
-				? (board ? SnowboardControl.gravityMultiplier() : AlpineSkiControl.gravityMultiplier())
+				? groundGravityMultiplier(player.getDeltaMovement().horizontalDistance())
 				: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier());
 		double value = Attributes.GRAVITY.value().getDefaultValue() * multiplier;
 		Double applied = APPLIED_GRAVITY.get(player.getId());
-		if (applied != null && applied == value) {
-			return;   // 档位没变（也没换板）：值已经是这个，不必再覆盖一遍
+		if (applied != null && Math.abs(applied - value) <= GRAVITY_WRITE_EPSILON) {
+			return;   // 值没实质变化（也没换板）：不必再覆盖一遍
 		}
 		attribute.setBaseValue(value);
 		APPLIED_GRAVITY.put(player.getId(), value);
+	}
+
+	/**
+	 * <b>贴地重力倍数</b>：{@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)} ——
+	 * 随水平速度线性爬升，<b>两块板共用一条基准</b>（满档点 0.85 直接取 {@link AlpineSkiControl#maxSpeed()}，
+	 * 不另写一份；单板满速 0.55 只到 1.588）。
+	 */
+	private static double groundGravityMultiplier(double horizontalSpeed) {
+		double t = Math.min(horizontalSpeed / AlpineSkiControl.maxSpeed(), 1.0D);
+		double multiplier = GROUND_GRAVITY_MIN + GROUND_GRAVITY_SPEED_GAIN * t;
+		return Math.max(GROUND_GRAVITY_MIN, Math.min(GROUND_GRAVITY_MAX, multiplier));
 	}
 
 	/**

@@ -330,8 +330,9 @@ public final class SnowboardControl {
 	 * <b>单板：跳高上限</b>（格）。满速起跳在离散物理（每 tick 先位移、再 {@code vy = (vy − g) × 0.98}）下
 	 * 正好落在 <b>1.50</b> 格 —— 下面的 {@link #JUMP_POWER_BY_SPEED_LUT} 就是按它反解出来的。
 	 *
-	 * <p>这里的 g 分两段：<b>首 tick 用贴地档 0.104</b>（0.08 × {@link #GRAVITY_MULTIPLIER} 1.3），
-	 * <b>第二 tick 起</b>换腾空档 <b>0.072</b>（0.08 × {@link #AIR_GRAVITY_MULTIPLIER} 0.9）。
+	 * <p>这里的 g 分两段：<b>首 tick 用贴地档</b>（{@code 0.08 × 贴地倍数}，随起跳那一刻的水平速度在
+	 * <b>0.096–0.127</b> 之间：静止 1.2 → 单板满速 0.55 时 1.588），<b>第二 tick 起</b>换腾空档 <b>0.076</b>
+	 * （0.08 × {@link #AIR_GRAVITY_MULTIPLIER} 0.95）。
 	 * <b>只是表的上限依据</b>：代码不拿它反推力度（表才是唯一事实源），改上限要整张表重算。
 	 */
 	private static final double JUMP_MAX_HEIGHT = 1.5D;
@@ -340,7 +341,7 @@ public final class SnowboardControl {
 	 * s ＝ 水平速度 / {@link #MAX_SPEED}），两点之间由 {@link SkiAir.Tuning#jumpPower} <b>线性插值</b>。
 	 *
 	 * <p>表来自<b>对数曲线</b> {@code h(s) = 0.34 + (1.5 − 0.34) × ln(1 + 9s) / ln(10)}（h = 跳高，格）
-	 * 在离散 tick 物理下反解力度（<b>首 tick 贴地档 0.104、第二 tick 起腾空 0.072</b> 格/tick²）：
+	 * 在<b>新物理</b>下反解力度（<b>首 tick 贴地档 0.096–0.127（随该点的速度）、第二 tick 起腾空 0.076</b> 格/tick²）：
 	 * <b>前半段涨得快、越往后越平、末段增量趋于 0</b> —— 20% 速度已经拿到 57% 的高度，
 	 * 满速恰好卡在 {@link #JUMP_MAX_HEIGHT} 1.50 格。
 	 *
@@ -349,7 +350,7 @@ public final class SnowboardControl {
 	 * 等通用语义见 {@link AirTuningSpec}。
 	 */
 	private static final double[] JUMP_POWER_BY_SPEED_LUT = {
-			0.208D, 0.302D, 0.348D, 0.377D, 0.400D, 0.417D, 0.430D, 0.442D, 0.452D, 0.461D, 0.470D
+			0.204D, 0.301D, 0.351D, 0.383D, 0.408D, 0.430D, 0.446D, 0.460D, 0.473D, 0.484D, 0.496D
 	};
 	/** <b>单板：离地逗留窗</b>（土狼时间）：离地后 <b>6 tick</b>（0.3 s）内按空格仍算「刚离地」，照样起跳（语义见 {@link AirTuningSpec}）。 */
 	private static final int COYOTE_TICKS = 6;
@@ -407,22 +408,26 @@ public final class SnowboardControl {
 	private static final double FALL_GAIN_PER_BLOCK = 0.15D;
 	/** 单板：单 tick 下落加速上限。 */
 	private static final double FALL_GAIN_PER_TICK_MAX = 0.3D;   // 与双板统一：单次最多加 0.3，防悬崖一瞬间给爆
-	/**
-	 * <b>穿单板、<u>贴地</u>时的重力倍数</b>：把原版 {@code Attributes.GRAVITY}（0.08 格/tick²）乘上这个值，
+	/*
+	 * <b>穿单板、<u>贴地</u>时的重力倍数</b>：<b>不再是一个固定常量</b> —— 它随水平速度线性爬升
+	 * {@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}（原版 {@code Attributes.GRAVITY} 0.08 格/tick² 是基准，
+	 * 1.0 = 原版）：静止 <b>1.2</b>（0.096 格/tick²）、爬到满档 1.8。<b>满档点是双板上限 0.85（两块板共用一条基准），
+	 * 而单板满速只有 {@link #MAX_SPEED} 0.55，所以单板最高只到 <b>1.588</b>（{@code 0.08 × 1.588 = 0.127} 格/tick²）</b>。
 	 * <b>只在 {@code onGround()} 时生效</b>（滑行贴地、落地压雪）。腾空时改用 {@link #AIR_GRAVITY_MULTIPLIER}。
-	 * 1.0 = 原版；<b>1.3 = 0.104 格/tick²</b>（比平时重力更快，又不至于贴地太砸）。
-	 * 跳高主体<b>不吃这个值</b>（空中按 {@link #AIR_GRAVITY_MULTIPLIER} 0.072 反解，只有起跳首 tick
-	 * 仍读贴地档 0.104 —— 见 {@link #JUMP_MAX_HEIGHT}、{@link #JUMP_POWER_BY_SPEED_LUT}）。
+	 *
+	 * <p>曲线与那三个常量（{@code GROUND_GRAVITY_MIN} / {@code GROUND_GRAVITY_SPEED_GAIN} / {@code GROUND_GRAVITY_MAX}）
+	 * 都在共用骨架 {@link SkiGlide#applyGravity} 里 —— 单板这边没有自己的贴地常量。
+	 * 跳高主体<b>不吃贴地档</b>（空中按 {@link #AIR_GRAVITY_MULTIPLIER} 0.076 反解，只有起跳首 tick 仍读贴地档
+	 * 0.096–0.127，看起跳那一刻的速度 —— 见 {@link #JUMP_MAX_HEIGHT}、{@link #JUMP_POWER_BY_SPEED_LUT}）。
 	 */
-	private static final double GRAVITY_MULTIPLIER = 1.3D;
 
 	/**
-	 * <b>穿单板、<u>腾空</u>时的重力倍数</b>（跳跃 / 下落全程）：0.08 × 0.9 = <b>0.072</b> 格/tick²，
-	 * 比原版轻一点 —— 空中飘一点、滞空更长（空翻能按住的 tick 更多）。
-	 * {@link #JUMP_POWER_BY_SPEED_LUT} 就是按这个重力反解的（起跳首 tick 例外，仍是贴地档 0.104）；
-	 * 1.0 = 原版（0.08）。终端速度（{@code 49 × g}）3.92 → <b>3.53</b> 格/tick。
+	 * <b>穿单板、<u>腾空</u>时的重力倍数</b>（跳跃 / 下落全程，按 {@code onGround()} 二选一，<b>不分上升 / 下落段</b>）：
+	 * 0.08 × 0.95 = <b>0.076</b> 格/tick²，比原版轻一点 —— 空中飘一点、滞空更长（空翻能按住的 tick 更多）。
+	 * 1.0 = 原版（0.08）。终端速度（{@code 49 × g}）3.92 → <b>3.72</b> 格/tick。
+	 * {@link #JUMP_POWER_BY_SPEED_LUT} 就是按这个重力反解的（起跳首 tick 例外，仍是贴地档 0.096–0.127，随起跳速度）。
 	 */
-	private static final double AIR_GRAVITY_MULTIPLIER = 0.9D;
+	private static final double AIR_GRAVITY_MULTIPLIER = 0.95D;
 	/** 单板：动量每 tick 保留比例（与双板同值；转向另有 {@link #CARVE_MOMENTUM_DECAY} 1.0 的零损失档）。 */
 	private static final double MOMENTUM_DECAY = 0.998D;   // 每 tick 掉 0.2%（1 秒 −4%），与双板同值
 	/**
@@ -877,12 +882,14 @@ public final class SnowboardControl {
 		return FALL_GAIN_PER_TICK_MAX;
 	}
 
-	/** 单板：<b>穿板贴地时的重力倍数</b>（原版 0.08 格/tick² × 这个值；见 {@link #GRAVITY_MULTIPLIER}）。 */
-	public static double gravityMultiplier() {
-		return GRAVITY_MULTIPLIER;
-	}
+	/*
+	 * 单板：<b>贴地时的重力倍数</b>不再是常量 —— 它随水平速度每 tick 变
+	 * （{@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}：静止 1.2 ＝ 0.096 格/tick²；
+	 * 单板满速 0.55 只到 1.588 ＝ 0.127 格/tick²），所以没有常量 getter。
+	 * 曲线与三个常量都在 {@link SkiGlide#applyGravity}，两块板共用一条基准（满档点 0.85 ＝ 双板上限）。
+	 */
 
-	/** 单板：<b>穿板腾空时的重力倍数</b>（原版 0.08 格/tick² × 这个值；见 {@link #AIR_GRAVITY_MULTIPLIER}）。 */
+	/** 单板：<b>穿板腾空时的重力倍数</b>（原版 0.08 格/tick² × 这个值 ＝ 0.076；见 {@link #AIR_GRAVITY_MULTIPLIER}）。 */
 	public static double airGravityMultiplier() {
 		return AIR_GRAVITY_MULTIPLIER;
 	}
