@@ -27,8 +27,9 @@ import net.minecraft.world.level.block.state.BlockState;
  *       并保证玩家速度不低于它——被撑出去、被下落加速加出来的速度能滑很久才停；</li>
  *   <li><b>下落加速</b>：每累计下降 1 格高度就换一点水平速度（踩地滑下坡、空中掉落都算），<b>方向永远沿当前水平速度</b>
  *       （单板也一样：不投影到身体横轴、不跟随身体朝向，空中转身后不会把速度拽向新朝向）；</li>
- *   <li><b>重力加重</b>：穿着板时把原版重力（{@code Attributes.GRAVITY}）改成该板倍数的值 ——
- *       真的改重力，不是每 tick 补一份向下的速度（全程生效：上升段也一起变沉，跳得更矮、落得更快）；</li>
+ *   <li><b>重力加重</b>：1.20.1 没有 {@code Attributes.GRAVITY} 属性，所以<b>每 tick 往 y 上补一份额外下坠</b>
+ *       （{@code extra = 0.08 × (倍数 − 1)}）—— 贴地倍数随水平速度在 <b>1.2–1.8</b> 之间爬升（快滑贴地更沉、慢滑不砸），
+ *       腾空固定 <b>0.95</b>（比原版轻，滞空长一点）；</li>
  *   <li><b>雪面推进</b>：在雪 / 冰上时每 0.5 秒沿移动方向补一点推进。
  * </ul>
  *
@@ -146,8 +147,8 @@ public final class SkiGlide {
 			player.stopRiding();
 		}
 		if (!isSkiing(player)) {
-			// 属性只在「刚脱板」这一 tick 还原一次（边沿），不是每 tick 写 —— 每 tick 无条件
-			// setBaseValue 会把别的模组 / 药水对 STEP_HEIGHT / GRAVITY 的修改永久抹掉。
+			// 台阶高度只在「刚脱板」这一 tick 还原一次（边沿），不是每 tick 写 —— 每 tick 无条件
+			// setMaxUpStep 会把别的模组 / 药水对它的修改永久抹掉。
 			exitSkiAttributes(player);
 			forgetPhysics(player.getId());
 			SnowboardControl.forget(player.getId(), false);
@@ -165,7 +166,7 @@ public final class SkiGlide {
 		}
 		// 穿板时能直接滑上 1 格高的地面（原版玩家只能上 0.6 格）：只在进入穿板状态那一 tick 写一次
 		enterSkiAttributes(player);
-		applyGravity(player);   // 穿板时重力 ×倍数（单板 / 双板各一份，见 SnowboardControl / AlpineSkiControl）
+		applyGravity(player);   // 穿板时补一份额外下坠（贴地随速度 1.2-1.8、腾空 0.95，见 applyGravity）
 		trackDescent(player);
 		applyMomentum(player);
 		if (SnowboardControl.isSnowboard(player)) {
@@ -267,12 +268,12 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * <b>穿板状态开始</b>（进入边沿，每段只跑一次）：记下 {@code STEP_HEIGHT} / {@code GRAVITY} 的<b>原值</b>，
-	 * 再把台阶高度写成 {@link #SKI_STEP_HEIGHT}（26.2 里它不是 {@code setMaxUpStep}，而是属性
-	 * {@link Attributes#STEP_HEIGHT}，原版玩家默认 0.6 格）。重力交给 {@link #applyGravity}（它按贴地 / 腾空换档）。
+	 * <b>穿板状态开始</b>（进入边沿，每段只跑一次）：记下台阶高度的<b>原值</b>，再把它写成
+	 * {@link #SKI_STEP_HEIGHT}（1.20.1 用 {@code setMaxUpStep}，原版玩家默认 0.6 格）。
+	 * 重力在这一版没有等价属性，改由 {@link #applyGravity} 每 tick 补一份额外下坠（贴地随速度 / 腾空两档）。
 	 *
-	 * <p><b>为什么记原值</b>：{@code setBaseValue} 是覆盖式写入。以前每 tick 都写「脱板恢复 0.6 / 默认重力」，
-	 * 于是别的模组、药水或数据包对这两条属性的 base 值改动会被我们**永久抹掉**。现在只记一次、只还原一次，
+	 * <p><b>为什么记原值</b>：{@code setMaxUpStep} 是覆盖式写入。以前每 tick 都写「脱板恢复 0.6」，
+	 * 于是别的模组、药水或数据包对这条值的修改会被我们**永久抹掉**。现在只记一次、只还原一次，
 	 * 还的是「我们自己进来之前那个值」——别人的修改原样还在。
 	 */
 	private static void enterSkiAttributes(ServerPlayer player) {
@@ -288,7 +289,7 @@ public final class SkiGlide {
 	 * <b>穿板状态结束</b>（离开边沿，每段只跑一次）：把 {@link #enterSkiAttributes} 记下的原值写回去。
 	 *
 	 * <p>没记过（这一段根本没穿板 / 已经还原过）就什么都不写 —— 不再对全场玩家每 tick 无条件
-	 * {@code setBaseValue} 一次。{@link #APPLIED_GRAVITY} 一并清掉，下一段穿板重新按档写。
+	 * 写一次台阶高度。
 	 */
 	private static void exitSkiAttributes(ServerPlayer player) {
 		Double previousStep = PRE_STEP_HEIGHT.remove(player.getId());
@@ -297,39 +298,61 @@ public final class SkiGlide {
 		}
 	}
 
+	/** <b>贴地重力倍数的下限</b>（静止时）：0.08 × 1.2 = <b>0.096</b> 格/tick²。 */
+	private static final double GROUND_GRAVITY_MIN = 1.2D;
+	/** 贴地倍数随水平速度的爬升斜率：速度涨到基准 {@link AlpineSkiControl#maxSpeed()}（双板 0.85）时再加 0.6（1.2 → 1.8）。 */
+	private static final double GROUND_GRAVITY_SPEED_GAIN = 0.6D;
+	/** <b>贴地重力倍数的上限</b>（双板满速 0.85 格/tick 时达到）：0.08 × 1.8 = <b>0.144</b> 格/tick²。 */
+	private static final double GROUND_GRAVITY_MAX = 1.8D;
+	/** 原版每 tick 的重力增量（格/tick²）：倍数的基准，1.0 = 原版。 */
+	private static final double VANILLA_GRAVITY = 0.08D;
+
 	/**
-	 * <b>穿板时的重力</b>：26.2 里重力就是属性 {@link Attributes#GRAVITY}（默认 0.08 格/tick²），
-	 * 这里把它改成「原版默认 × 该板的重力倍数」（单板 {@link SnowboardControl#gravityMultiplier()}、
-	 * 双板 {@link AlpineSkiControl#gravityMultiplier()}，各自一个值）。
+	 * <b>穿板时的重力</b>：1.20.1 没有 {@code Attributes.GRAVITY} 属性，所以这里<b>每 tick 直接往
+	 * {@code deltaMovement} 的 y 上补一份额外下坠</b>：{@code extra = 0.08 × (倍数 − 1)}，写回
+	 * {@code y − extra}。倍数的语义与 26.2 一致（1.0 = 原版 0.08 格/tick² 的基准）。
 	 *
-	 * <p><b>贴地 / 腾空两档</b>，按 {@code player.onGround()} 二选一：
-	 * 贴地（滑行、落地压雪）用 {@code GRAVITY_MULTIPLIER}（单 1.3 / 双 1.5，下落干脆、不发飘），
-	 * 腾空（跳跃 / 坠落）用 {@code AIR_GRAVITY_MULTIPLIER}（两板 0.9 ＝ 原版 0.072，飘一点、滞空长一点）。
+	 * <p><b>贴地 / 腾空两档</b>，按 {@code player.onGround()} 二选一（<b>只有这一刀，没有「上升段 / 下落段」第三相位</b>）：
+	 * <ul>
+	 * <li><b>贴地</b>（滑行、落地压雪）：随<b>水平速度线性爬升</b> ——
+	 * {@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}，v = 当前 {@code deltaMovement} 的水平速度（格/tick）。
+	 * 静止 <b>1.2</b>（0.096 格/tick²）、双板满速 0.85 时 <b>1.8</b>（0.144）；单板满速只有 0.55，
+	 * 所以它最高只到 <b>1.588</b>（0.127 格/tick²）。<b>两块板共用这一条基准</b>：满档点是
+	 * {@link AlpineSkiControl#maxSpeed()}（0.85），所以快滑贴地更沉、慢滑不砸。</li>
+	 * <li><b>腾空</b>（跳跃 / 坠落）：各板自己的 {@code AIR_GRAVITY_MULTIPLIER}（两板 <b>0.95</b> = 0.076 格/tick²），
+	 * 比原版轻一点 —— 空中飘一点、滞空更长。</li>
+	 * </ul>
 	 *
-	 * <p><b>只在值真的变了的时候写</b>（换档、换板）：{@code setBaseValue} 是覆盖式写入，每 tick 都写一遍
-	 * 会把别人对这条属性 base 值的修改抹掉。写 GRAVITY 的地方全类只有两处 —— 这里（换档时）
-	 * 与 {@link #exitSkiAttributes}（脱板还原成进入前的原值）—— 不要另加第三个写点
-	 * （本工程踩过「两处各 clamp 一次」的坑）。
-	 *
-	 * <p>原版重力在穿板时太轻（贴地下落像飘在空里），所以贴地取「比平时更快」这一档；
-	 * 空中则比原版还轻 —— 跳高表就是按空中的 0.072 反解的（起跳首 tick 仍读贴地档）。
+	 * <p>原版重力在穿板时太轻（贴地下落像飘在空里），所以贴地要「比平时更快」这一档；空中则比原版还轻 ——
+	 * 跳高表就是按空中的 0.076 反解的（起跳首 tick 仍读贴地档）。
 	 * （试过「贴地 / 腾空两态 + 前馈地形跟随」的控制器，实测贴太紧、会瞬间吸到下一格，
 	 * 已回退到这条重力方案 —— 别再自作主张加贴地控制。）
 	 */
 	private static void applyGravity(ServerPlayer player) {
 		boolean board = SnowboardControl.isSnowboard(player);
 		boolean grounded = player.onGround();
-		// 贴地 → 该板的 GRAVITY_MULTIPLIER；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.9）
+		// 贴地 → 随水平速度线性爬升的倍数（两板共用一条基准）；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.95）
 		double multiplier = grounded
-				? (board ? SnowboardControl.gravityMultiplier() : AlpineSkiControl.gravityMultiplier())
+				? groundGravityMultiplier(player.getDeltaMovement().horizontalDistance())
 				: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier());
 		// 原版每 tick 的重力增量是 0.08：multiplier 与 1 的差按这个基数折算成一份额外速度
-		double extra = 0.08D * (multiplier - 1.0D);
+		double extra = VANILLA_GRAVITY * (multiplier - 1.0D);
 		if (extra == 0.0D) {
 			return;
 		}
 		Vec3 motion = player.getDeltaMovement();
 		player.setDeltaMovement(motion.x, motion.y - extra, motion.z);
+	}
+
+	/**
+	 * <b>贴地重力倍数</b>：{@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)} ——
+	 * 随水平速度线性爬升，<b>两块板共用一条基准</b>（满档点 0.85 直接取 {@link AlpineSkiControl#maxSpeed()}，
+	 * 不另写一份；单板满速 0.55 只到 1.588）。
+	 */
+	private static double groundGravityMultiplier(double horizontalSpeed) {
+		double t = Math.min(horizontalSpeed / AlpineSkiControl.maxSpeed(), 1.0D);
+		double multiplier = GROUND_GRAVITY_MIN + GROUND_GRAVITY_SPEED_GAIN * t;
+		return Math.max(GROUND_GRAVITY_MIN, Math.min(GROUND_GRAVITY_MAX, multiplier));
 	}
 
 	/**

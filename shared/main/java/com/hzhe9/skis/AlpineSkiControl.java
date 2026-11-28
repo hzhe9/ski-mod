@@ -225,22 +225,27 @@ public final class AlpineSkiControl {
 	/** 单 tick 下落加速上限（防止悬崖一瞬间给爆）。 */
 	private static final double FALL_GAIN_PER_TICK_MAX = 0.3D;
 
-	/**
-	 * <b>穿双板、<u>贴地</u>时的重力倍数</b>：把原版 {@code Attributes.GRAVITY}（0.08 格/tick²）乘上这个值，
+	/*
+	 * <b>穿双板、<u>贴地</u>时的重力倍数</b>：<b>不再是一个固定常量</b> —— 它随水平速度线性爬升
+	 * {@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}（原版 0.08 格/tick² 是基准，1.0 = 原版）：
+	 * 静止 <b>1.2</b>（0.096 格/tick²）、双板满速 0.85 时 <b>1.8</b>（0.144）。滑得越快贴地越沉、慢滑不砸；
 	 * <b>只在 {@code onGround()} 时生效</b>（滑行贴地、落地压雪）。腾空时改用 {@link #AIR_GRAVITY_MULTIPLIER}。
-	 * 1.0 = 原版；1.3 = 0.104 格/tick²；<b>1.5 = 0.12 格/tick²</b>。
-	 * 值越大贴地下落越干脆；跳高主体<b>不吃这个值</b>（空中按 {@link #AIR_GRAVITY_MULTIPLIER} 0.072 反解，
-	 * 只有起跳首 tick 仍读贴地档 0.120 —— 见 {@link #JUMP_MAX_HEIGHT}、{@link #JUMP_POWER_BY_SPEED_LUT}）。
+	 *
+	 * <p>曲线与那三个常量（{@code GROUND_GRAVITY_MIN} / {@code GROUND_GRAVITY_SPEED_GAIN} / {@code GROUND_GRAVITY_MAX}）
+	 * 都在共用骨架 {@code SkiGlide#applyGravity} 里，<b>两块板共用这一条基准</b>（满档点就是 {@link #MAX_SPEED} 0.85）——
+	 * 双板上限正好是满速，所以它吃满 1.2–1.8。
+	 * 跳高主体<b>不吃贴地档</b>（空中按 {@link #AIR_GRAVITY_MULTIPLIER} 0.076 反解，只有起跳首 tick 仍读贴地档
+	 * 0.096–0.144，看起跳那一刻的速度 —— 见 {@link #JUMP_MAX_HEIGHT}、{@link #JUMP_POWER_BY_SPEED_LUT}）。
 	 */
-	private static final double GRAVITY_MULTIPLIER = 1.5D;
+
 
 	/**
-	 * <b>穿双板、<u>腾空</u>时的重力倍数</b>（跳跃 / 下落全程）：0.08 × 0.9 = <b>0.072</b> 格/tick²，
-	 * 比原版轻一点 —— 空中飘一点、滞空更长（空翻能按住的 tick 更多）。
-	 * {@link #JUMP_POWER_BY_SPEED_LUT} 就是按这个重力反解的（起跳首 tick 例外，仍是贴地档 0.120）；
-	 * 1.0 = 原版（0.08）。终端速度（{@code 49 × g}）3.92 → <b>3.53</b> 格/tick。
+	 * <b>穿双板、<u>腾空</u>时的重力倍数</b>（跳跃 / 下落全程，按 {@code onGround()} 二选一，<b>不分上升 / 下落段</b>）：
+	 * 0.08 × 0.95 = <b>0.076</b> 格/tick²，比原版轻一点 —— 空中飘一点、滞空更长（空翻能按住的 tick 更多）。
+	 * 1.0 = 原版（0.08）。终端速度（{@code 49 × g}）3.92 → <b>3.72</b> 格/tick。
+	 * {@link #JUMP_POWER_BY_SPEED_LUT} 就是按这个重力反解的（起跳首 tick 例外，仍是贴地档 0.096–0.144，随起跳速度）。
 	 */
-	private static final double AIR_GRAVITY_MULTIPLIER = 0.9D;
+	private static final double AIR_GRAVITY_MULTIPLIER = 0.95D;
 
 	/** 双板速度上限（格/tick）：0.85 格/tick ＝ 61.2 格/秒 ≈ 61 km/h（撑杖冲刺的峰值也封顶在这里）。 */
 	private static final double MAX_SPEED = 0.85D;
@@ -249,8 +254,9 @@ public final class AlpineSkiControl {
 	 * <b>双板：跳高上限</b>（格）。满速起跳在离散物理（每 tick 先位移、再 {@code vy = (vy − g) × 0.98}）下
 	 * 正好落在 <b>1.50</b> 格 —— 下面的 {@link #JUMP_POWER_BY_SPEED_LUT} 就是按它反解出来的。
 	 *
-	 * <p>这里的 g 分两段：<b>首 tick 用贴地档 0.120</b>（0.08 × {@link #GRAVITY_MULTIPLIER} 1.5），
-	 * <b>第二 tick 起</b>换腾空档 <b>0.072</b>（0.08 × {@link #AIR_GRAVITY_MULTIPLIER} 0.9）。
+	 * <p>这里的 g 分两段：<b>首 tick 用贴地档</b>（{@code 0.08 × 贴地倍数}，随起跳那一刻的水平速度在
+	 * <b>0.096–0.144</b> 之间：静止 1.2 → 满速 1.8），<b>第二 tick 起</b>换腾空档 <b>0.076</b>
+	 * （0.08 × {@link #AIR_GRAVITY_MULTIPLIER} 0.95）。
 	 * <b>只是表的上限依据</b>：代码不拿它反推力度（表才是唯一事实源），改上限要整张表重算。
 	 */
 	private static final double JUMP_MAX_HEIGHT = 1.5D;
@@ -259,17 +265,17 @@ public final class AlpineSkiControl {
 	 * s ＝ 水平速度 / {@link #MAX_SPEED}），两点之间由 {@link SkiAir.Tuning#jumpPower} <b>线性插值</b>。
 	 *
 	 * <p>表来自<b>对数曲线</b> {@code h(s) = 0.36 + (1.5 − 0.36) × ln(1 + 9s) / ln(10)}（h = 跳高，格）
-	 * 在离散 tick 物理下反解力度（<b>首 tick 贴地档 0.120、第二 tick 起腾空 0.072</b>；
+	 * 在<b>新物理</b>下反解力度（<b>首 tick 贴地档 0.096–0.144（随该点的速度）、第二 tick 起腾空 0.076</b>；
 	 * 起跳点略高于单板，所以同一档力度略高）：
 	 * <b>前半段涨得快、越往后越平、末段增量趋于 0</b> —— 20% 速度已经拿到 58% 的高度，
 	 * 满速恰好卡在 {@link #JUMP_MAX_HEIGHT} 1.50 格。
 	 *
-	 * <p>对应跳高（格）：0.36 / 0.68 / 0.87 / 1.01 / 1.12 / 1.20 / 1.28 / 1.34 / 1.40 / 1.45 / 1.50。
+	 * <p>对应跳高（格）：0.36 / 0.68 / 0.87 / 1.01 / 1.11 / 1.20 / 1.28 / 1.35 / 1.41 / 1.46 / 1.50。
 	 * 与单板各一份：调这里不动单板。表长（{@link AirTuningSpec#JUMP_CURVE_SAMPLES}）、插值口径与摔落结算
 	 * 等通用语义见 {@link AirTuningSpec}。
 	 */
 	private static final double[] JUMP_POWER_BY_SPEED_LUT = {
-			0.226D, 0.318D, 0.363D, 0.392D, 0.414D, 0.431D, 0.444D, 0.456D, 0.466D, 0.475D, 0.483D
+			0.211D, 0.307D, 0.356D, 0.389D, 0.415D, 0.437D, 0.455D, 0.471D, 0.485D, 0.498D, 0.510D
 	};
 	/** <b>双板：离地后的逗留窗</b>（土狼时间，tick）：离地后 <b>6 tick</b> 内按空格仍算「刚离地」可起跳（语义见 {@link AirTuningSpec}）。 */
 	private static final int COYOTE_TICKS = 6;
@@ -344,17 +350,17 @@ public final class AlpineSkiControl {
 
 	/**
 	 * <b>双板落地对齐的速度方向步长</b>（度/tick）：贴地后把水平速度的<b>方向</b>朝身体前方
-	 * 每 tick 最多掰这么多度 —— <b>9.0°/tick ≈ 180°/s，落地后一两 tick 就把速度方向掰到朝向上</b>
-	 * （转完身落地不再「方向不跟、不跟手」）。
+	 * 每 tick 最多掰这么多度 —— <b>13.5°/tick ≈ 270°/s，落地后一两个 tick 就把速度方向掰到朝向上</b>
+	 * （转完身落地不再「方向不跟、不跟手」）；180° 背身约 14 tick ≈ 0.7 s。
 	 *
 	 * <p>只转方向、不动大小；按 S（刹车 / 倒滑）那一 tick 不对齐（见 {@link #shouldAlignOnGround}）。
-	 * 调手感：调「落地后方向跟上得多快」—— 180°/s 是「立刻跟上但不闪」的档；嫌跳改 5、嫌拖改 14。
+	 * 调手感：调「落地后方向跟上得多快」—— 270°/s 是「立刻跟上但不闪」的档；嫌跳改 10、嫌拖改 18。
 	 *
-	 * <p><b>单板也读这个值</b>：{@code SnowboardControl#alignCarveHeading} 落地后的追赶步长基准就是它
-	 * （两块板落地后回正同一个基准速度，见那边的常量 {@code ALIGN_MAX_STEP_DEGREES} 的注释）。
-	 * 所以这里不加 {@code private}（同包可见），改这个数两块板一起动。
+	 * <p><b>只服务双板</b>：单板有自己的一份基准步长，见 {@code SnowboardControl} 的
+	 * {@code ALIGN_BASE_DEGREES_PER_TICK}（那边自己读、不再借用这个常量）。这里保留包内可见性
+	 * 只是不给 {@code private}，改这个数<b>只影响双板</b>。
 	 */
-	static final double ALIGN_DEGREES_PER_TICK = 9.0D;
+	static final double ALIGN_DEGREES_PER_TICK = 13.5D;
 
 	private AlpineSkiControl() {
 	}
@@ -648,12 +654,14 @@ public final class AlpineSkiControl {
 		return MOMENTUM_DECAY;
 	}
 
-	/** 双板：<b>穿板贴地时的重力倍数</b>（原版 0.08 格/tick² × 这个值；见 {@link #GRAVITY_MULTIPLIER}）。 */
-	public static double gravityMultiplier() {
-		return GRAVITY_MULTIPLIER;
-	}
+	/*
+	 * 双板：<b>贴地时的重力倍数</b>不再是常量 —— 它随水平速度每 tick 变
+	 * （{@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}：静止 1.2 ＝ 0.096 格/tick²、满速 0.85 时
+	 * 1.8 ＝ 0.144），所以没有常量 getter。曲线与三个常量都在 {@code SkiGlide#applyGravity}，
+	 * 两块板共用一条基准（满档点就是 {@link #maxSpeed()}）。1.0 = 原版 0.08 格/tick²。
+	 */
 
-	/** 双板：<b>穿板腾空时的重力倍数</b>（原版 0.08 格/tick² × 这个值；见 {@link #AIR_GRAVITY_MULTIPLIER}）。 */
+	/** 双板：<b>穿板腾空时的重力倍数</b>（原版 0.08 格/tick² × 这个值 ＝ 0.076；见 {@link #AIR_GRAVITY_MULTIPLIER}）。 */
 	public static double airGravityMultiplier() {
 		return AIR_GRAVITY_MULTIPLIER;
 	}
@@ -710,7 +718,7 @@ public final class AlpineSkiControl {
 	 * {@code hurtMarked = true}（不置会被客户端的移动预测抹掉）。
 	 *
 	 * <p>残差用 {@link Mth#wrapDegrees(float)} 算（−180…180），所以「已经转过身」时也是走<b>短的那条</b>弧、
-	 * 不会绕远路；每 tick 只转 {@link #ALIGN_DEGREES_PER_TICK} 9° ≈ 180°/s，落地后一两 tick 就朝上。
+	 * 不会绕远路；每 tick 只转 {@link #ALIGN_DEGREES_PER_TICK} 13.5° ≈ 270°/s，落地后一两个 tick 就朝上。
 	 * 方向角与 {@code BODY_YAW} 同一套参数化：{@code 方向角 = atan2(−x, z)}，yaw 增大 ＝ 向右转
 	 * （与 {@code SnowboardControl#rotateVelocity} 的旋转公式一致）。
 	 *
