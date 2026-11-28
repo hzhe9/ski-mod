@@ -1040,7 +1040,8 @@ public final class SnowboardControl {
 	 * <p>判据（按顺序）：
 	 * <ol>
 	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
-	 *   <li>否则：{@link SkiGlide#groundDistance}(entity, {@link #NEAR_GROUND_RANGE}) ≤ 该值（现 1.5 格）
+	 *   <li>否则：{@link SkiGlide#scanGround}(entity) 的 {@link SkiGlide.GroundScan#terrainGap()}
+	 *       （中心列 + 3×3 邻列、任意非空气方块的上表面）≤ {@link #NEAR_GROUND_RANGE}（现 1.5 格）
 	 *       <b>且</b> {@code entity.getDeltaMovement().y ≤ 0}（下落或平飞）→ <b>能</b>；</li>
 	 *   <li>其余 → <b>不能</b>。</li>
 	 * </ol>
@@ -1053,8 +1054,8 @@ public final class SnowboardControl {
 	 * <ul>
 	 *   <li><b>起跳上升段 / 抛物线上升段</b>：{@code vy > 0} → 第 2 条直接不成立（哪怕离地只有半格）。
 	 *       这两段改速度方向会让空中轨迹变成弧线、落点被拽偏；</li>
-	 *   <li><b>跳下悬崖 / 长距离坠落</b>：下方 {@link #NEAR_GROUND_RANGE} 范围内没有碰撞方块
-	 *       （{@link SkiGlide#groundDistance} 返回 {@code Double.MAX_VALUE}）→ 不成立；</li>
+	 *   <li><b>跳下悬崖 / 长距离坠落</b>：下方 {@link #NEAR_GROUND_RANGE} 范围内没有任何非空气方块
+	 *       （{@link SkiGlide.GroundScan#terrainGap()} 返回 {@code Double.MAX_VALUE}）→ 不成立；</li>
 	 *   <li><b>抛物线落地前一 tick</b>：距离已在 {@link #NEAR_GROUND_RANGE} 内且 {@code vy ≤ 0} → 成立 —— 这是<b>故意的</b>：
 	 *       落地前一 tick 已经在往雪面下落，此时回正与「落地那一 tick 就回正」在视觉上没有区别，
 	 *       却避免了落地瞬间方向猛地一顿。</li>

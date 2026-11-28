@@ -1,5 +1,6 @@
 package com.hzhe9.skis.client;
 
+import com.hzhe9.skis.SkiGlide;
 import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SnowboardControl;
 import com.hzhe9.skis.util.IdMap;
@@ -7,16 +8,12 @@ import com.hzhe9.skis.util.IdMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -33,8 +30,11 @@ import net.minecraft.world.phys.Vec3;
  * 模组里**不用**任何雾 / 烟 / 云类粒子（`SNOWFLAKE`、`POOF`、`CLOUD` 这些是一团白雾，和「板刃切起来的碎屑」不是一回事）。
  *
  * <p><b>离地门槛是距离，不是格数</b>（{@link #AIR_RANGE}）：脚底到雪面<b>上表面</b>的距离 ≤ 1.5 格就扬雪。
- * 距离由 {@link #snowSurface} 用「方块坐标 + 该方块形状的最高点」算（1 层雪 = 0.125、满方块 = 1.0），
- * 所以 1 层雪不会被当成整整一格。这条门槛**不再依赖** {@code player.blockPosition()} 正好落在某一格，
+ * 距离与雪面高度都来自 {@link SkiGlide#scanGround} —— <b>与落地对齐、滑行音共用同一次扫描</b>：
+ * 中心列 + 3×3 邻列、每列往下 {@code SkiGlide.SCAN_DEPTH}（3）格，每格用「方块 y + 该方块形状的最高点」算上表面
+ * （1 层雪 = 0.125、满方块 = 1.0），所以 1 层雪不会被当成整整一格。
+ * <b>只看方块形状，不走碰撞射线</b>（薄雪层没有可打的碰撞面，射线会穿过去）。
+ * 这条门槛**不再依赖** {@code player.blockPosition()} 正好落在某一格，
  * 也不再依赖「雪块就在脚下一两格」这个假设 —— 前几版正是靠这两条，所以人一离地就整段失效。
  *
  * <p>三层效果，数量都随速度涨（低速也保底每侧 {@link #SPRAY_MIN_PER_SIDE} / {@link #FLURRY_MIN_PER_SIDE} 颗）：
@@ -119,32 +119,15 @@ public final class SnowSpray {
 	 * {@code 方块 y + 该方块形状最高点} 得到真正的上表面，再和脚底相减。
 	 */
 	private static final double AIR_RANGE = 1.5D;
-	/** 允许脚底陷进雪面这么多格（站在雪层里 / 雪压到腿）仍然算「在雪面上」。 */
-	private static final double EMBED_TOLERANCE = 0.35D;
-	/**
+		/**
 	 * <b>距离剔除</b>（平方，格²）：离相机超过 32 格（{@code 32² = 1024}）的玩家整段跳过 ——
-	 * 连雪面扫描（每 tick 最多 9 列 × 4 格 {@code getBlockState}）都不做。
+	 * 连那次共用的地形扫描（{@link SkiGlide#scanGround}，每 tick 最多 9 列 × 4 格 {@code getBlockState}）都不做。
 	 *
 	 * <p>为什么必须有：{@code spawn()} 里那道 32 格筛子只挡住「生成粒子」，扫描本身照跑 ——
 	 * 200 格外的另一座山上的人也会被每 tick 扫一遍地形。这里的门槛与 {@code ClientLevel#addParticle}
 	 * 的可见距离同值，所以剔除掉的人本来也看不见任何雪。
 	 */
 	private static final double CULL_DISTANCE_SQR = 1024.0D;
-	/**
-	 * 雪面扫描深度（<b>方块</b>，从脚底那一格往下数）：{@link #AIR_RANGE} 1.5 格 + 取整余量。
-	 *
-	 * <p>取 3：脚底在格子最下面（y = k + 0.01）时 1.5 格以下已经落到 k−2 格，3 格深度才盖得住；
-	 * 脚底在格子最上面（k + 0.99）时 1.5 格只到 k−1 格，多出来的深度就是留给斜坡与跳起的余量。
-	 */
-	private static final int SCAN_DEPTH = 3;
-	/**
-	 * 雪面扫描的<b>水平半径</b>（格）：中心列（脚底那一列）找不到时，再看 3×3 列。
-	 *
-	 * <p>为什么需要：坡上 / 崖边一跳，雪面往往不在人的正下方而是斜下方一格 ——
-	 * 只扫一列会在「离地还不高」时直接判成没有雪可扬。中心列优先（贴地时出生点就压在脚下），
-	 * 只有中心列空手时才用邻列。
-	 */
-	private static final int SCAN_RADIUS = 1;
 	/**
 	 * 贴地雪屑：每侧数量 = {@link #SPRAY_MIN_PER_SIDE} + (速度 − {@link #MIN_SPEED}) × 这个系数，再夹上限。
 	 *
@@ -534,22 +517,25 @@ public final class SnowSpray {
 			if (cooldown > 0) {
 				state.cooldown = cooldown - 1;
 			}
-			// 雪面 + 距离：一次扫描同时给出「雪面上表面的高度」和「脚底到它的距离」，
-			// 门槛只看距离（≤ AIR_RANGE）—— 不看 blockPosition() 落在哪一格、不看往下数几格、不看碰撞射线。
-			double surface = snowSurface(level, player);
+			// 雪面 + 距离：共用的那一次扫描（{@link SkiGlide#scanGround}，对齐 / 滑行音 / 扬雪同一份数据）
+			// 同时给出「雪面上表面的高度」和「脚底到它的距离」。门槛只看距离（≤ AIR_RANGE）——
+			// 不看 blockPosition() 落在哪一格、不看往下数几格、不看碰撞射线。
+			SkiGlide.GroundScan scan = SkiGlide.scanGround(player);
+			double snowGap = scan.snowGap();
+			double surface = scan.snowSurfaceY();
 			if (DEBUG_LOG && ++DEBUG_TICKS % 20 == 0) {
 				SkisMod.LOGGER.info("[skis] snowspray feetY=" + player.getY() + " surface=" + surface
-						+ " gap=" + (player.getY() - surface) + " speed=" + speed
+						+ " snowGap=" + snowGap + " terrainGap=" + scan.terrainGap() + " speed=" + speed
 						+ " turning=" + turning + " range=" + AIR_RANGE);
 			}
-			if (Double.isNaN(surface)) {
+			if (Double.isNaN(surface) || snowGap > AIR_RANGE) {
 				// 空中 / 附近没雪：记成「不贴地」，免得落地那一刻拿几分钟前的旧状态当「一直在雪面上」。
 				state.grounded = false;
 				state.hasGrounded = true;
 				continue;
 			}
-			// 贴地判定（浮点比较，不用 autoboxing 的 ==）：脚底到雪面上表面 ≤ 容差才算站在雪面上。
-			boolean grounded = player.getY() - surface <= GROUND_TOUCH_TOLERANCE;
+			// 贴地判定：脚底到雪面上表面 ≤ 容差才算站在雪面上（snowGap 就是「脚底 − 上表面」，与旧算法同值）。
+			boolean grounded = snowGap <= GROUND_TOUCH_TOLERANCE;
 			boolean wasGrounded = state.hasGrounded && state.grounded;   // 上一 tick（先读再覆盖）
 			state.grounded = grounded;
 			state.hasGrounded = true;
@@ -862,94 +848,6 @@ public final class SnowSpray {
 			v *= PARTICLE_DRAG;             // 原版：yd *= friction(0.98)
 		}
 		return apex;
-	}
-
-	/**
-	 * 脚底那片雪面的<b>上表面高度</b>（格）；脚底离它超过 {@link #AIR_RANGE} 格时返回 {@link Double#NaN}。
-	 *
-	 * <p>三步，每一步都在拆前几版「一离地就没粒子」的一条隐含前提：
-	 * <ol>
-	 *   <li><b>先扫中心列</b>（脚底那一格）往下 {@link #SCAN_DEPTH} 格，看每一格本身是不是雪
-	 *       （{@link BlockTags#SNOW}；只认雪，冰面按普通地面处理 ＝ 不扬雪）—— 不猜 {@code blockPosition()} 下面是哪一格，
-	 *       也不看碰撞形状（1 层雪没有碰撞盒，{@code level.clip} 会穿过去命到下面的石头）；</li>
-	 *   <li><b>中心列空手就扫 3×3 邻列</b>（{@link #SCAN_RADIUS}）—— 坡上 / 崖边一跳，雪面常在斜下方一格；</li>
-	 *   <li><b>用形状最高点算距离</b>：{@code 方块 y + getShape().max(Y)}（1 层雪 0.125、满方块 1.0），
-	 *       取脚下最高的候选，距离 = 脚底 y − 上表面，只有 ≤ {@link #AIR_RANGE} 才认。</li>
-	 * </ol>
-	 *
-	 * @return 雪面上表面 y（格）；{@link Double#NaN} = 这个距离内没有雪面
-	 */
-	private static double snowSurface(ClientLevel level, Player player) {
-		BlockPos base = player.blockPosition();
-		// 先取三个整数坐标：base 是 BlockPos（可能是实体复用的内部实例），不留引用到扫描里去
-		int bx = base.getX();
-		int by = base.getY();
-		int bz = base.getZ();
-		double feet = player.getY();
-		// 一块可变坐标扫完整个 tick（最多 2 圈 × 每圈 SCAN_DEPTH+1 格）：原来每格一个不可变 BlockPos
-		//（base.offset(...) / top.below(...)），单玩家单 tick 13–45 个新实例；现在整个扫描只分配这 1 个。
-		// 每个位置都是「set 完立刻读数值」，不交给任何会留存它的地方。
-		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-		double hit = scanRing(level, bx, by, bz, feet, 0, cursor);
-		if (Double.isNaN(hit)) {
-			hit = scanRing(level, bx, by, bz, feet, SCAN_RADIUS, cursor);
-		}
-		return hit;
-	}
-
-	/**
-	 * 扫一圈列，返回半径内所有「离脚底 ≤ {@link #AIR_RANGE}」的雪面里<b>最高的</b>那个。
-	 *
-	 * @param bx    中心列的方块坐标（三轴都写成 int：见 {@link #snowSurface} 的复用说明）
-	 * @param cursor 复用的可变坐标；每次进列前都整块 set 一次，列内由 {@link #scanColumn} 挪 y
-	 * @param radius 0 = 只扫中心列；1 = 3×3（跳过中心，中心已经由 radius 0 那一轮扫过）
-	 */
-	private static double scanRing(ClientLevel level, int bx, int by, int bz, double feet, int radius,
-			BlockPos.MutableBlockPos cursor) {
-		double best = Double.NaN;
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				if (radius > 0 && dx == 0 && dz == 0) {
-					continue;
-				}
-				cursor.set(bx + dx, by, bz + dz);
-				double surface = scanColumn(level, cursor, feet);
-				if (!Double.isNaN(surface) && (Double.isNaN(best) || surface > best)) {
-					best = surface;
-				}
-			}
-		}
-		return best;
-	}
-
-	/**
-	 * 一列往下扫 {@link #SCAN_DEPTH} 格，返回这一列里离脚底最近（最高）且 ≤ {@link #AIR_RANGE} 的雪面上表面。
-	 *
-	 * @param cursor 进本方法时位于列顶（x / y / z 三轴都有效）；出口时 y 已还原到列顶
-	 */
-	private static double scanColumn(ClientLevel level, BlockPos.MutableBlockPos cursor, double feet) {
-		int x = cursor.getX();
-		int topY = cursor.getY();
-		int z = cursor.getZ();
-		double best = Double.NaN;
-		for (int dy = 0; dy <= SCAN_DEPTH; dy++) {
-			int y = topY - dy;
-			cursor.setY(y);                       // 复用同一个实例，不再 top.below(dy)
-			BlockState state = level.getBlockState(cursor);
-			if (!state.is(BlockTags.SNOW)) {
-				continue;
-			}
-			double surface = y + state.getShape(level, cursor).max(Direction.Axis.Y);
-			double gap = feet - surface;
-			if (gap > AIR_RANGE || gap < -EMBED_TOLERANCE) {
-				continue;   // 太远，或者高过脚底太多（头顶的雪层不算地面）
-			}
-			if (Double.isNaN(best) || surface > best) {
-				best = surface;
-			}
-		}
-		cursor.setY(topY);                        // 还原列顶，别把脏 y 留给调用方
-		return best;
 	}
 
 	/**

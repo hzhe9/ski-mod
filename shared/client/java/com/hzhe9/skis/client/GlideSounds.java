@@ -19,8 +19,9 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p>几何条件与雪粒子<b>同源</b>（穿板 + 在雪面上 + 有速度 + 脚底离地多远；只认雪，冰面按普通地面处理），
  * 但<b>门槛各自一个常量</b>：声音是 <b>1.5 格</b>（{@link #GROUND_RANGE}）/ <b>0.10</b> 格/tick（{@link #MIN_SPEED}），
- * 雪粒子是 <b>1.5 格</b>（{@code SnowSpray.AIR_RANGE}）/ <b>0.06</b> —— 两套观感各按自己的调，
- * 数值相同也只是巧合，改一边不会动另一边，别当成「同一条判据」。判据本身在 {@link GlideAudioGate#isGliding}，
+ * 雪粒子是 <b>1.5 格</b>（{@code SnowSpray.AIR_RANGE}）/ <b>0.06</b> —— 两套观感各按自己的阈值调，
+ * 数值相同也只是巧合，改一边不会动另一边，别当成「同一条判据」（<b>测量本身是同一份</b>：
+ * 都读 {@code SkiGlide.scanGround} 那一次扫描，中心列 + 3×3、只用方块形状）。判据本身在 {@link GlideAudioGate#isGliding}，
  * 与另外两条静音 mixin 共用（见 {@link GlideAudioGate}）。
  *
  * <p><b>没有风声</b>：风那层是一段循环音，滑行时一直占着一个声道、还会盖住切雪声的细节 —— 只保留切雪声这一条。
@@ -48,8 +49,10 @@ public final class GlideSounds {
 	 * 「离雪面 1.5 格以内都跟平地一样连着响，超过 1.5 格才没声」）。
 	 *
 	 * <p>数值上与雪粒子的 {@code SnowSpray.AIR_RANGE} 1.5、贴地判定的
-	 * {@code SnowboardControl.NEAR_GROUND_RANGE} 1.5 相同，但**各是一个独立旋钮，不联动** ——
-	 * 改这里不会动那两个，反之亦然。
+	 * {@code SnowboardControl.NEAR_GROUND_RANGE} 1.5 相同，但**各是一个独立阈值，不联动** ——
+	 * 改这里不会动那两个，反之亦然。三个阈值读的是<b>同一份测量</b>
+	 * （{@code SkiGlide.scanGround}：中心列 + 3×3 邻列、每列往下 3 格、只认方块形状的上表面），
+	 * 所以「离地多近」的口径一致，只是各自画各自的线。
 	 *
 	 * <p><b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
 	 *
@@ -63,8 +66,8 @@ public final class GlideSounds {
 	 * <b>距离剔除</b>（平方，格²）：离相机超过 32 格（{@code 32² = 1024}）的玩家不推进计时、不出声。
 	 *
 	 * <p>与 {@code SnowSpray.CULL_DISTANCE_SQR} 同值，理由也一样：{@code playLocalSound} 确实会随距离衰减，
-	 * 但衰减到听不见之后仍然每 tick 跑一遍判据（{@link GlideAudioGate#isGliding} 里有一次
-	 * {@code SkiGlide.groundDistance} 射线）—— 那是白烧的。剔除阈值取「反正听不见」的距离，
+	 * 但衰减到听不见之后仍然每 tick 跑一遍判据（{@link GlideAudioGate#isGliding} 要读一次
+	 * {@code SkiGlide.scanGround}）—— 那是白烧的。剔除阈值取「反正听不见」的距离，
 	 * 所以听感一点不变。
 	 */
 	private static final double CULL_DISTANCE_SQR = 1024.0D;

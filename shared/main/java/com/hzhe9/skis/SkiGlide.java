@@ -3,6 +3,7 @@ package com.hzhe9.skis;
 import com.hzhe9.skis.util.IdMap;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
@@ -11,11 +12,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Input;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * 穿着滑雪板时的滑行物理（每 tick 一次）：
@@ -43,6 +42,24 @@ public final class SkiGlide {
 	private static final int REFRESH_INTERVAL_TICKS = 10;
 	private static final double MIN_MOTION_SQR = 0.008D;
 	private static final double GLIDE_PUSH = 0.055D;
+
+	/**
+	 * 地形扫描的<b>水平半径</b>（格）：中心列 + 3×3 邻列。
+	 *
+	 * <p>为什么不是只扫中心列：坡上 / 崖边一跳，地面往往不在人的正下方而是斜下方一格 ——
+	 * 只看正下方会在「离地其实很近」时判成没有地面（扬雪有了、速度方向却不回正，就是这一条漏的）。
+	 */
+	private static final int SCAN_RADIUS = 1;
+	/**
+	 * 地形扫描的<b>深度</b>（方块，从脚底那一格往下数）：{@code dy} 0…{@link #SCAN_DEPTH} 共
+	 * {@code SCAN_DEPTH + 1} 行。
+	 *
+	 * <p>取 3：脚底在格子最下面（y = k + 0.01）时 1.5 格以下已经落到 k−2 格，3 格深度才盖得住；
+	 * 脚底在格子最上面（k + 0.99）时 1.5 格只到 k−1 格，多出来的深度就是留给斜坡与跳起的余量。
+	 */
+	private static final int SCAN_DEPTH = 3;
+	/** 允许脚底陷进地面这么多格（站在雪层里 / 雪压到腿）仍然算「在地面上」。 */
+	private static final double EMBED_TOLERANCE = 0.35D;
 
 	/** 下落加速曲线的指数：1 = 线性、0.5 = 开方；0.7 = 略缓的边际递减（越小衰减越猛）。 */
 	private static final double FALL_GAIN_EXPONENT = 1.0D;   // 1.0 = 线性：加速只跟累计格数成正比，掉多少格换多少速度，可预期
@@ -103,6 +120,48 @@ public final class SkiGlide {
 	private static final IdMap<Double> PRE_GRAVITY = new IdMap<>();
 	/** 玩家实体 id → 上一次真正写进 {@code GRAVITY} 的 base 值（值没变就不重写，避免抹掉别人的修改）。 */
 	private static final IdMap<Double> APPLIED_GRAVITY = new IdMap<>();
+
+	/**
+	 * 玩家实体 id → <b>最近一次地形扫描</b>（结果 + 当时的 {@code gameTime} + 端 + level）。
+	 *
+	 * <p>同 tick 内对齐 / 滑行音 / 扬雪会反复问「离地多近」（客户端一 tick 里最多三处：
+	 * {@code applyCarve} / {@code alignCarveHeading} / 双板的 {@code canAlignOnGround}，加扬雪与滑行音），
+	 * 一次扫描 {@code 9 列 × (SCAN_DEPTH + 1) 格}，不缓存就是同一份数据扫四五遍。
+	 *
+	 * <p><b>复用条件</b>：{@code gameTime} 相等 <b>且</b> 同一端（{@code level.isClientSide()}）
+	 * <b>且</b> 同一个 {@code Level} 实例 —— 服务端与客户端各有自己的 {@code gameTime}，
+	 * 换维度 / 换世界时 {@code gameTime} 也可能撞上，所以三样都得对上。
+	 * 清理点就挂在 {@link #forgetPhysics}（脱板 / 断线 / 换世界的既有入口），不另开一处。
+	 */
+	private static final IdMap<CachedScan> GROUND_SCAN = new IdMap<>();
+
+	/**
+	 * <b>一次地形扫描的结果</b>（{@link #scanGround}）：<b>三个消费方读同一份数据</b>，只是各比各的阈值 ——
+	 * 落地对齐 / carve 转速度看 {@link #terrainGap}（任意地表），滑行音看 {@link #snowGap}，
+	 * 扬雪看 {@link #snowGap} + 用 {@link #snowSurfaceY} 定粒子出生高度。
+	 *
+	 * <p><b>只量方块形状，打死不靠碰撞箱</b>：每格用 {@code state.getShape(level, pos).max(Direction.Axis.Y)}
+	 * 取顶面（1 层雪 = 0.125、满方块 = 1.0），距离一律是 {@code 脚底 y − 顶面 y}。
+	 * 碰撞射线穿透无碰撞面的薄雪层、也只看正下方那一列 —— 坡上高速腾空时正下方是空的、
+	 * 斜下方一格的雪面却近在咫尺，射线会说「离地很远」而实际贴着雪飞。
+	 *
+	 * @param terrainGap   脚底到「中心列 + 3×3 邻列里<b>最高</b>的那个非空气方块顶面」的距离（格）；
+	 *                     扫描范围内一个非空气方块都没有就是 {@link Double#MAX_VALUE}。
+	 *                     <b>不认材质</b>：石头 / 泥土 / 冰 / 水 / 植物都算 —— 对齐要的是「任何地表」，
+	 *                     只认雪会让雪线以下的石坡、泥土坡彻底失去回正。
+	 *                     （液体按它的方块形状算，水面形状顶 ≈ 方块底，所以水面通常量出来是「很深」；
+	 *                     冰是完整方块，按普通地面算。）
+	 * @param snowGap      同一口径，但<b>只算雪</b>（{@link BlockTags#SNOW}，冰不算）；没有雪就是
+	 *                     {@link Double#MAX_VALUE}
+	 * @param snowSurfaceY 上面那个雪面的 y（格，方块 y + 形状最高点）；没有雪就是 {@link Double#NaN}。
+	 *                     它<b>不</b>按阈值过滤：可能落在 1.5 格之外 —— 用之前先看 {@link #snowGap}
+	 */
+	public record GroundScan(double terrainGap, double snowGap, double snowSurfaceY) {
+	}
+
+	/** {@link #GROUND_SCAN} 的缓存条目：结果 + 当时的 tick / 端 / level（复用条件见那张表的注释）。 */
+	private record CachedScan(long gameTime, boolean clientSide, Level level, GroundScan scan) {
+	}
 
 	private SkiGlide() {
 	}
@@ -742,20 +801,76 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * 脚底到下方地面的距离（格）；往下 {@code range + 0.1} 格内探不到东西就返回一个很大的值。
+	 * <b>「离地多近」的唯一测量</b>：一次扫描返回三个值（{@link GroundScan}），
+	 * <b>落地对齐 / 滑行音 / 扬雪三个消费方共用这一次扫描</b>，不再各跑一套（射线 / 射线 + 兜底 / 方块扫描）。
 	 *
-	 * <p>客户端与服务端都能用（{@code Level#clip} 两边都有）—— 雪粒子、滑行声、落地免伤都用它。
-	 * 判定一律是「离地 ≤ range」而不是 {@code onGround}（滑下坡时人常常一两 tick 没踩着地）。
-	 * 两块板的<b>速度方向回正 / carve 转速度</b>也用它：能不能改速度方向统一走
-	 * {@link #isNearGroundForSpeed}（单板 {@link SnowboardControl#isSpeedAlignable}、双板
-	 * {@link AlpineSkiControl#shouldAlignOnGround} 都委托给它，不各写一份）。
+	 * <p>口径：中心列 + {@link #SCAN_RADIUS} 圈 3×3 邻列，每列从脚底那一格往下扫 {@link #SCAN_DEPTH} 格
+	 * （{@code SCAN_DEPTH + 1} 行 —— 脚底那一行也算），
+	 * 每格取 {@code getShape(...).max(Direction.Axis.Y)} 当上表面，距离 = {@code 脚底 y − 上表面}。
+	 * <b>只用方块形状、不用碰撞箱</b>（薄雪层没有可打的碰撞面，射线会穿过去；
+	 * 碰撞盒也不等于「上表面」）。顶面高过脚底超过 {@link #EMBED_TOLERANCE} 的格子不算地面
+	 * （头顶 / 身边的方块不是「脚下」）。取<b>最高的</b>候选 ⇒ 同一个 {@code gap} 既是「最近」也是「最高」。
+	 *
+	 * <p><b>每 tick 只扫一次</b>：结果连同 {@code gameTime} / 端 / level 记进 {@link #GROUND_SCAN}，
+	 * 同一 tick 里再来问直接返回缓存（见那张表的注释）。三个数值绑定的是<b>扫描那一刻</b>的脚底 y ——
+	 * 同一 tick 内实体还会再挪一点，但三个消费方拿到同一个数正是要的效果（口径一致，
+	 * 不会出现「扬雪说贴着、对齐说离地」）。
+	 *
+	 * <p>服务端与客户端都能调（{@code Level#getBlockState} / {@code BlockState#getShape} 两边都有）——
+	 * 对齐两端各跑一遍，滑行音与扬雪只在客户端。
 	 */
-	public static double groundDistance(Entity entity, double range) {
-		BlockHitResult hit = groundHit(entity, range);
-		if (hit == null) {
-			return Double.MAX_VALUE;
+	public static GroundScan scanGround(Entity entity) {
+		Level level = entity.level();
+		long gameTime = level.getGameTime();
+		boolean clientSide = level.isClientSide();
+		int id = entity.getId();
+		CachedScan cached = GROUND_SCAN.get(id);
+		if (cached != null && cached.clientSide() == clientSide && cached.gameTime() == gameTime
+				&& cached.level() == level) {
+			return cached.scan();
 		}
-		return entity.position().y - hit.getLocation().y;
+		GroundScan scan = computeGroundScan(level, entity);
+		GROUND_SCAN.put(id, new CachedScan(gameTime, clientSide, level, scan));
+		return scan;
+	}
+
+	/** {@link #scanGround} 的本体：扫一圈列（中心 + 3×3）、每列往下 {@link #SCAN_DEPTH} 格。 */
+	private static GroundScan computeGroundScan(Level level, Entity entity) {
+		double feet = entity.position().y;
+		BlockPos base = entity.blockPosition();
+		// 三个整数坐标先取出来：base 可能是实体复用的内部实例，不留引用到循环里
+		int bx = base.getX();
+		int by = base.getY();
+		int bz = base.getZ();
+		double terrainGap = Double.MAX_VALUE;
+		double snowGap = Double.MAX_VALUE;
+		double snowSurfaceY = Double.NaN;
+		// 一个可变坐标扫完整个 tick（避免每格 new 一个 BlockPos）；每次 set 完立刻读，不交给任何会留存它的地方
+		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+		for (int dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
+			for (int dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
+				for (int dy = 0; dy <= SCAN_DEPTH; dy++) {
+					cursor.set(bx + dx, by - dy, bz + dz);
+					BlockState state = level.getBlockState(cursor);
+					if (state.isAir()) {
+						continue;
+					}
+					double surface = cursor.getY() + state.getShape(level, cursor).max(Direction.Axis.Y);
+					double gap = feet - surface;
+					if (gap < -EMBED_TOLERANCE) {
+						continue;   // 顶面高过脚底太多（头顶的雪 / 身边的方块）：不是「脚下的地面」
+					}
+					if (gap < terrainGap) {
+						terrainGap = gap;
+					}
+					if (state.is(BlockTags.SNOW) && gap < snowGap) {
+						snowGap = gap;
+						snowSurfaceY = surface;
+					}
+				}
+			}
+		}
+		return new GroundScan(terrainGap, snowGap, snowSurfaceY);
 	}
 
 	/**
@@ -766,7 +881,8 @@ public final class SkiGlide {
 	 * <p>判据（按顺序）：
 	 * <ol>
 	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
-	 *   <li>否则：{@link #groundDistance}(entity, {@link SnowboardControl#NEAR_GROUND_RANGE}) ≤ 该值
+	 *   <li>否则：{@link GroundScan#terrainGap()}（{@link #scanGround} 量出来的<b>任意地表</b>距离，
+	 *       中心列 + 3×3 邻列里最高的那个顶面）≤ {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）
 	 *       <b>且</b> {@code entity.getDeltaMovement().y ≤ 0}（下落或平飞）→ <b>能</b>；</li>
 	 *   <li>其余 → <b>不能</b>。</li>
 	 * </ol>
@@ -774,51 +890,17 @@ public final class SkiGlide {
 	 * <p>第 2 条的 {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）容差兜的是<b>坡面 {@code onGround} 抖动</b>
 	 * （滑下坡时实体 tick 先位移再落地，
 	 * 斜面上下坠那一 tick 就没踩着方块）；{@code vy ≤ 0} 把起跳 / 上升段挡在外面 —— 两板同一口径。
+	 *
+	 * <p><b>不认材质</b>：量的是{@linkplain GroundScan#terrainGap() 任意非空气方块}的上表面，
+	 * 雪线以下的石坡 / 泥土坡一样能回正（只认雪会把它们全判成空中）。
+	 * 与滑行音 / 扬雪的区别只在<b>阈值</b>与<b>要不要只认雪</b>，测量本身是同一份数据。
 	 */
 	public static boolean isNearGroundForSpeed(Entity entity) {
 		if (entity.onGround()) {
 			return true;
 		}
 		return entity.getDeltaMovement().y <= 0.0D
-				&& groundDistance(entity, SnowboardControl.NEAR_GROUND_RANGE) <= SnowboardControl.NEAR_GROUND_RANGE;
-	}
-
-	/**
-	 * <b>脚底到下方雪面的距离</b>（格）：往下 {@code range + 0.1} 格内命中的方块<b>本身是雪</b>
-	 * 才算数，否则返回 {@link Double#MAX_VALUE}。
-	 *
-	 * <p><b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
-	 *
-	 * <p>滑行声用它（{@code GlideAudioGate.isGliding}）：<b>声音的门槛是「离雪面多近」，而不是「脚下这一格
-	 * 是不是雪」</b> —— 口径是「离雪面 1.5 格以内都算在滑、超过 1.5 格才没声」，
-	 * 而 {@link #isOnSnow} 看的是<b>脚底那一格</b>：人离地两格时脚下是空气、它已经是假了，
-	 * 于是刚离地就断声。这里改成射线命中方块判定，离地多高都按同一个距离门槛说话。
-	 *
-	 * <p>射线打不到（贴得极近、起点已在方块内等边角情况）时退回 {@link #isOnSnow}，
-	 * 返回 0 与 {@link Double#MAX_VALUE} 二选一 —— 贴地那一档的行为与改前逐字一致。
-	 */
-	public static double snowGroundDistance(Entity entity, double range) {
-		Level level = entity.level();
-		BlockHitResult hit = groundHit(entity, range);
-		if (hit == null) {
-			return isOnSnow(level, entity.blockPosition()) ? 0.0D : Double.MAX_VALUE;
-		}
-		// 用 isSnowLanding（脚下 ±2 格任一格是雪）而不是只认命中那一格：薄雪层没有碰撞箱时
-		// 射线会穿过它、打在下面的草 / 石头上了，只认命中格会把「站在薄雪上」判成「不是雪面」。
-		if (!isSnowLanding(level, hit.getBlockPos())) {
-			return Double.MAX_VALUE;
-		}
-		return entity.position().y - hit.getLocation().y;
-	}
-
-	/** 往下 {@code range + 0.1} 格打一条碰撞射线；没命中返回 {@code null}。 */
-	private static BlockHitResult groundHit(Entity entity, double range) {
-		Level level = entity.level();
-		Vec3 from = entity.position();
-		Vec3 to = from.add(0.0D, -(range + 0.1D), 0.0D);
-		BlockHitResult hit = level.clip(new ClipContext(from, to,
-				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, entity));
-		return hit.getType() == HitResult.Type.BLOCK ? hit : null;
+				&& scanGround(entity).terrainGap() <= SnowboardControl.NEAR_GROUND_RANGE;
 	}
 
 	/** 雪面的便捷重载：用玩家自己的位置。 */
@@ -828,6 +910,8 @@ public final class SkiGlide {
 
 	private static void forgetPhysics(int id) {
 		LAST_Y.remove(id);
+		// 上一次扫描（含 gameTime / level）也一起丢：脱板 / 断线 / 换世界之后，旧结果既没用也可能对不上新 level
+		GROUND_SCAN.remove(id);
 		DESCEND_ACCUM.remove(id);
 		MOMENTUM.remove(id);
 		HIT_TICKS.remove(id);

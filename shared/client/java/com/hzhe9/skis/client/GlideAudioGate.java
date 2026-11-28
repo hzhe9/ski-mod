@@ -47,13 +47,16 @@ public final class GlideAudioGate {
 	 * 在雪面上滑行：穿板 + 有速度 + <b>脚底离下方雪面不超过 {@code groundRange}</b>。
 	 * 只认雪；冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
 	 *
-	 * <p>两条门槛由调用方给：滑行声用 {@code GlideSounds} 的 {@code MIN_SPEED} / {@code GROUND_RANGE} 1.5，
-	 * 与雪粒子的 {@code AIR_RANGE} 1.5 格、贴地判定的 {@code NEAR_GROUND_RANGE} 1.5 格**不联动**
-	 * （各是一个独立常量）。
+	 * <p>两条门槛由调用方给：滑行声用 {@code GlideSounds} 的 {@code MIN_SPEED} / {@code GROUND_RANGE} 1.5。
+	 * 这个 1.5 与雪粒子的 {@code AIR_RANGE} 1.5 格、贴地判定的 {@code NEAR_GROUND_RANGE} 1.5 格是
+	 * <b>三个独立阈值</b>（各调各的、不联动），但<b>测量方式是同一份</b>：都读
+	 * {@link SkiGlide#scanGround} 那一次扫描 —— 中心列 + 3×3 邻列、每列往下 3 格、只用方块形状的上表面。
 	 *
-	 * <p><b>为什么用 {@link SkiGlide#snowGroundDistance} 而不是「脚下这一格是不是雪」</b>：门槛是
+	 * <p><b>为什么读 {@link SkiGlide.GroundScan#snowGap()} 而不是「脚下这一格是不是雪」</b>：门槛是
 	 * <b>「离雪面多近」</b>，不是「脚底那一格是什么」—— 人离地一两格时脚底那格是空气，按格判会立刻断声
-	 * （口径：离雪面 1.5 格以内都该连着响）。
+	 * （口径：离雪面 1.5 格以内都该连着响）。落到雪面以下的石坡 / 泥坡<b>不算</b>雪面（声音只认雪），
+	 * 这一点与改前一致；不同的是测量不再靠碰撞射线 —— 射线会穿过没有碰撞面的薄雪层、
+	 * 也只看正下方那一列（坡上斜下方一格的雪面它看不见）。
 	 */
 	public static boolean isGliding(Player player, double minSpeed, double groundRange) {
 		if (!SkisMod.isSkiMotionActive(player)) {
@@ -62,6 +65,6 @@ public final class GlideAudioGate {
 		if (player.getDeltaMovement().horizontalDistance() < minSpeed) {
 			return false;
 		}
-		return SkiGlide.snowGroundDistance(player, groundRange) <= groundRange;
+		return SkiGlide.scanGround(player).snowGap() <= groundRange;
 	}
 }
