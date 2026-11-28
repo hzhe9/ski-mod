@@ -27,7 +27,17 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 仓库根（本脚本在 tools/ 下）
-RES = os.path.join(ROOT, "src", "main", "resources", "assets", "skis")
+
+
+def _src_main(root):
+    """源码集根：单 loader 布局是 src/main，26.2 起这个仓库是多 loader（shared/main + fabric/ + neoforge/）。"""
+    for rel in (os.path.join("src", "main"), os.path.join("shared", "main")):
+        if os.path.isdir(os.path.join(root, rel)):
+            return os.path.join(root, rel)
+    return os.path.join(root, "src", "main")
+
+
+RES = os.path.join(_src_main(ROOT), "resources", "assets", "skis")
 MODELS = os.path.join(RES, "models", "item")
 
 ENTITIES = os.path.join(RES, "textures", "entity")

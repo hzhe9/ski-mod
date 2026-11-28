@@ -34,7 +34,17 @@ import zipfile
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ASSETS = os.path.join(ROOT, "src", "main", "resources", "assets", "skis")
+
+
+def _src_main(root):
+    """源码集根：单 loader 布局是 src/main，26.2 起这个仓库是多 loader（shared/main + fabric/ + neoforge/）。"""
+    for rel in (os.path.join("src", "main"), os.path.join("shared", "main")):
+        if os.path.isdir(os.path.join(root, rel)):
+            return os.path.join(root, rel)
+    return os.path.join(root, "src", "main")
+
+
+ASSETS = os.path.join(_src_main(ROOT), "resources", "assets", "skis")
 TEX_ITEM = os.path.join(ASSETS, "textures", "item")
 TEX_ENTITY = os.path.join(ASSETS, "textures", "entity")
 TEX_ARMOR = os.path.join(TEX_ENTITY, "equipment", "humanoid")
