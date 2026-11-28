@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 穿着滑雪板摔落在<b>雪 / 冰面上</b>时：<b>不响落地声</b>、也不结算摔落。
+ * 穿着滑雪板摔落在<b>雪面上</b>时：<b>不响落地声</b>、也不结算摔落（只认雪，冰面按普通地面处理）。
  *
  * <p>两个注入点，缺一不可（都是实测踩出来的）：
  * <ul>
@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityFallSoundMixin {
-	/** 摔落结算整段取消：不响落地声、也不受伤（判定与免伤同一条：雪 / 冰面 + 脚上是我们的板）。 */
+	/** 摔落结算整段取消：不响落地声、也不受伤（判定与免伤同一条：雪面 + 脚上是我们的板；冰面按普通地面处理）。 */
 	@Inject(method = "causeFallDamage", at = @At("HEAD"), cancellable = true)
 	private void skis$cancelSnowLanding(double fallDistance, float multiplier, DamageSource source,
 			CallbackInfoReturnable<Boolean> cir) {

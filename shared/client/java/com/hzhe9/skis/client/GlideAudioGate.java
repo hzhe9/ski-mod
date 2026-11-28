@@ -10,7 +10,7 @@ import net.minecraft.world.entity.player.Player;
 /**
  * <b>「这条声音该不该响」的唯一判据</b> —— 脚步、落地、滑行切雪三条音效共用一份条件。
  *
- * <p>静音这件事本身不产生任何数值：判据只回答「脚上是不是穿着我们的板」「脚下这一格是不是雪 / 冰」
+ * <p>静音这件事本身不产生任何数值：判据只回答「脚上是不是穿着我们的板」「脚下这一格是不是雪」
  * 「现在是不是在雪面上滑」。三处 mixin 与 {@link GlideSounds} 各自只负责自己的注入点 / 播放逻辑，
  * 条件本身收在这里，避免同一个判定在四个文件里各写一遍之后慢慢走偏（比如某处漏掉「只在玩家身上」，
  * 就会把别的实体也静音）。
@@ -33,22 +33,27 @@ public final class GlideAudioGate {
 		return SkisMod.isSkiFeet(player.getItemBySlot(EquipmentSlot.FEET));
 	}
 
-	/** 穿板 + 脚下这一格是雪 / 冰（落地闷响与免摔伤共用同一口径，见 {@link SkiGlide#isOnSnowOrIce}）。 */
+	/**
+	 * 穿板 + 脚下这一格是雪（落地闷响与免摔伤共用同一口径，见 {@link SkiGlide#isOnSnow}）。
+	 * 只认雪；冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
+	 */
 	public static boolean isBoardedOnSnow(Entity entity) {
 		return entity instanceof Player player
 				&& isBoarded(player)
-				&& SkiGlide.isOnSnowOrIce(player.level(), player.blockPosition());
+				&& SkiGlide.isOnSnow(player.level(), player.blockPosition());
 	}
 
 	/**
-	 * 在雪面上滑行：穿板 + 有速度 + <b>脚底离下方雪 / 冰面不超过 {@code groundRange}</b>。
+	 * 在雪面上滑行：穿板 + 有速度 + <b>脚底离下方雪面不超过 {@code groundRange}</b>。
+	 * 只认雪；冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
 	 *
-	 * <p>两条门槛由调用方给：滑行声用 {@code GlideSounds} 的 {@code MIN_SPEED} / {@code GROUND_RANGE} 2.0，
-	 * 与雪粒子的 {@code AIR_RANGE} 1.5 格**不联动**（各一个常量）。
+	 * <p>两条门槛由调用方给：滑行声用 {@code GlideSounds} 的 {@code MIN_SPEED} / {@code GROUND_RANGE} 1.5，
+	 * 与雪粒子的 {@code AIR_RANGE} 1.5 格、贴地判定的 {@code NEAR_GROUND_RANGE} 1.5 格**不联动**
+	 * （各是一个独立常量）。
 	 *
 	 * <p><b>为什么用 {@link SkiGlide#snowGroundDistance} 而不是「脚下这一格是不是雪」</b>：门槛是
-	 * <b>「离雪面多近」</b>，不是「脚底那一格是什么」—— 人离地 1.5 格时脚底那格是空气，按格判会立刻断声
-	 * （用户 2026-11-24：离雪面 2 格以内都该连着响）。
+	 * <b>「离雪面多近」</b>，不是「脚底那一格是什么」—— 人离地一两格时脚底那格是空气，按格判会立刻断声
+	 * （口径：离雪面 1.5 格以内都该连着响）。
 	 */
 	public static boolean isGliding(Player player, double minSpeed, double groundRange) {
 		if (!SkisMod.isSkiMotionActive(player)) {

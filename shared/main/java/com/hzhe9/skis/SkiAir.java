@@ -700,7 +700,7 @@ public final class SkiAir {
 	 *
 	 * <p>扣血用的伤害类型是 {@code damageSources().generic()}，不是 {@code fall()} ——
 	 * 本模组的 {@code SnowLanding} 在 {@code hurtServer} 的 ALLOW_DAMAGE 上会取消所有
-	 * {@code DamageTypeTags.IS_FALL} 的伤害（雪 / 冰面落地免伤），用 fall 等于雪地摔倒不掉血。
+	 * {@code DamageTypeTags.IS_FALL} 的伤害（雪面落地免伤；冰面按普通地面处理），用 fall 等于雪地摔倒不掉血。
 	 *
 	 * @return 是否净落
 	 */
@@ -731,7 +731,7 @@ public final class SkiAir {
 		if (tuning.crashDamageMax() > 0.0D) {
 			double missing = Math.abs(uprightOffsetDegrees(angleDegrees)) / 180.0D;
 			// 伤害类型必须是 generic（不能是 fall）：SnowLanding 在 hurtServer 的 ALLOW_DAMAGE 上
-			// 对 DamageTypeTags.IS_FALL 一律取消（雪 / 冰面、或 60 tick 内踩过雪）—— 用 fall 的话
+			// 对 DamageTypeTags.IS_FALL 一律取消（雪面上、或 60 tick 内踩过雪；冰面不算）—— 用 fall 的话
 			// 雪地上的摔倒一点血都不掉。generic 不在 is_fall 里（拦不到），又在 bypasses_armor 里
 			// （护甲不折这 4 点），所以扣的就是标称值。
 			player.hurtServer(player.level(), player.damageSources().generic(),

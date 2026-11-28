@@ -79,7 +79,7 @@ public final class AirTuningSpec {
 	 *
 	 * <p><b>为什么要用 {@code damageSources().generic()} 而不是 {@code fall()}</b>：本模组的
 	 * {@code SnowLanding} 挂在 Fabric {@code ServerLivingEntityEvents.ALLOW_DAMAGE}（＝{@code LivingEntity#hurtServer}）
-	 * 上，对 {@code DamageTypeTags.IS_FALL} 的伤害返回 {@code false} 直接取消（雪 / 冰面上、或 60 tick 内踩过雪）——
+	 * 上，对 {@code DamageTypeTags.IS_FALL} 的伤害返回 {@code false} 直接取消（雪面上、或 60 tick 内踩过雪；冰面不算）——
 	 * 摔落类型的「摔倒扣血」在雪地上会被整份吃掉。{@code minecraft:generic} 不在 {@code is_fall} tag 里，
 	 * 所以拦不到；同时它在 {@code bypasses_armor} tag 里，护甲不会把点数折掉，扣的就是标称值。
 	 * 只走 {@code hurtServer} + 现有偏移公式，不动 {@code deltaMovement} 以外的任何东西（不 setPos）。

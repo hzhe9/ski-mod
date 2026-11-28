@@ -17,10 +17,10 @@ import net.minecraft.world.phys.Vec3;
  * （原版雪地脚步，就是雪面的“沙沙”声），<b>速度越快间隔越短、音量越大、音高越尖</b>
  * （{@link #SNOW_INTERVAL_BASE} → {@link #SNOW_INTERVAL_MIN} tick）。
  *
- * <p>几何条件与雪粒子<b>同源</b>（穿板 + 在雪 / 冰面上 + 有速度 + 脚底离地多远），但<b>门槛各自一个常量</b>：
- * 声音是 <b>1.0 格</b>（{@link #GROUND_RANGE}）/ <b>0.10</b> 格/tick（{@link #MIN_SPEED}），
+ * <p>几何条件与雪粒子<b>同源</b>（穿板 + 在雪面上 + 有速度 + 脚底离地多远；只认雪，冰面按普通地面处理），
+ * 但<b>门槛各自一个常量</b>：声音是 <b>1.5 格</b>（{@link #GROUND_RANGE}）/ <b>0.10</b> 格/tick（{@link #MIN_SPEED}），
  * 雪粒子是 <b>1.5 格</b>（{@code SnowSpray.AIR_RANGE}）/ <b>0.06</b> —— 两套观感各按自己的调，
- * 改一边不会动另一边，别当成「同一条判据」。判据本身在 {@link GlideAudioGate#isGliding}，
+ * 数值相同也只是巧合，改一边不会动另一边，别当成「同一条判据」。判据本身在 {@link GlideAudioGate#isGliding}，
  * 与另外两条静音 mixin 共用（见 {@link GlideAudioGate}）。
  *
  * <p><b>没有风声</b>：风那层是一段循环音，滑行时一直占着一个声道、还会盖住切雪声的细节 —— 只保留切雪声这一条。
@@ -44,15 +44,20 @@ public final class GlideSounds {
 	/** 低于这个速度（格/tick）不出声。 */
 	private static final double MIN_SPEED = 0.10D;
 	/**
-	 * 脚底离下方雪 / 冰面不超过这个高度（格）才算“在滑”—— <b>声音自己的门槛</b>（<b>2.0</b>，用户 2026-11-24：
-	 * 「离雪面两格以内都跟平地一样连着响，超过两格才没声」）。雪粒子用 1.5 格（{@code SnowSpray.AIR_RANGE}），
-	 * 两者不联动。
+	 * 脚底离下方雪面不超过这个高度（格）才算“在滑”—— <b>声音自己的门槛</b>（<b>1.5</b>，口径是
+	 * 「离雪面 1.5 格以内都跟平地一样连着响，超过 1.5 格才没声」）。
+	 *
+	 * <p>数值上与雪粒子的 {@code SnowSpray.AIR_RANGE} 1.5、贴地判定的
+	 * {@code SnowboardControl.NEAR_GROUND_RANGE} 1.5 相同，但**各是一个独立旋钮，不联动** ——
+	 * 改这里不会动那两个，反之亦然。
+	 *
+	 * <p><b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
 	 *
 	 * <p><b>起跳是另一条闸</b>（{@link #tick} 里的 {@code SkiAir.isAirborneFromJump}）：只要这一趟是跳起来的，
-	 * 不管离地多近都直接收声，落地之后才回到这条 2 格规则。所以 2 格门槛只管「坡面起伏 / 滑落 / 贴地滑」这些
+	 * 不管离地多近都直接收声，落地之后才回到这条 1.5 格规则。所以这条门槛只管「坡面起伏 / 滑落 / 贴地滑」这些
 	 * 没有起跳的腾空。
 	 */
-	private static final double GROUND_RANGE = 2.0D;
+	private static final double GROUND_RANGE = 1.5D;
 
 	/**
 	 * <b>距离剔除</b>（平方，格²）：离相机超过 32 格（{@code 32² = 1024}）的玩家不推进计时、不出声。
@@ -92,8 +97,8 @@ public final class GlideSounds {
 				continue;
 			}
 			// 起跳是另一条闸：这一趟腾空是「跳起来的」（jumpedThisAir，起跳置、真落地清）就整段收声，
-			// 不管离雪面多近 —— 落地后才回到上面的 2 格规则（用户 2026-11-24 的要求）。
-			// 远端玩家没有客户端状态表（SkiAir#tickClient 只跑本机），查不到就是 false：他们仍按 2 格规则，
+			// 不管离雪面多近 —— 落地后才回到上面的 1.5 格规则。
+			// 远端玩家没有客户端状态表（SkiAir#tickClient 只跑本机），查不到就是 false：他们仍按 1.5 格规则，
 			// 与「远端玩家在你屏幕上不空翻 / 不侧倾」同一条已知限制。
 			if (SkiAir.isAirborneFromJump(id)) {
 				SNOW_TIMER.remove(id);

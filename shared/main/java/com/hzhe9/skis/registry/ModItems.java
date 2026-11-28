@@ -24,7 +24,7 @@ import net.minecraft.world.item.equipment.Equippable;
 /**
  * <b>物品定义</b>：双板（{@code modern_ski}）、单板（{@code snowboard}）、滑雪杖（{@code ski_pole}）。
  *
- * <p>两块板都是脚部装备（靴子槽）：右键从手里穿上，穿着站在雪 / 冰上自动进入滑行状态
+ * <p>两块板都是脚部装备（靴子槽）：右键从手里穿上，穿着站在雪上自动进入滑行状态（只认雪，冰面按普通地面处理）
  * （物理见 {@link com.hzhe9.skis.SkiGlide}）。滑雪杖是拿在手里的实体长杖
  * （右键行为见 {@link SkiPoleItem}）。数值全部是 {@code docs/tuning.md} 里那几行，改之前先看那份表。
  *

@@ -16,7 +16,6 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * 穿着滑雪板时的滑行物理（每 tick 一次）：
@@ -30,7 +29,7 @@ import net.minecraft.world.level.block.state.BlockState;
  *       （单板也一样：不投影到身体横轴、不跟随身体朝向，空中转身后不会把速度拽向新朝向）；</li>
  *   <li><b>重力加重</b>：穿着板时把原版重力（{@code Attributes.GRAVITY}）改成该板倍数的值 ——
  *       真的改重力，不是每 tick 补一份向下的速度（全程生效：上升段也一起变沉，跳得更矮、落得更快）；</li>
- *   <li><b>雪面推进</b>：在雪 / 冰上时每 0.5 秒沿移动方向补一点推进。
+ *   <li><b>雪面推进</b>：在雪面上时每 0.5 秒沿移动方向补一点推进（只认雪；冰面按普通地面处理）。
  * </ul>
  *
  * <p><b>单板只保留“下落加速”这一条</b>：低摩擦动量不捕获玩家自己走出来的速度、也不做雪面推进，
@@ -655,9 +654,9 @@ public final class SkiGlide {
 		player.hurtMarked = true;
 	}
 
-	/** 雪 / 冰面上的推进：正在移动就沿移动方向补一点。 */
+	/** 雪面上的推进（只认雪；冰面按普通地面处理）：正在移动就沿移动方向补一点。 */
 	private static void glidePush(ServerPlayer player) {
-		if (SnowboardControl.isSnowboard(player) || !isOnSnowOrIce(player)) {
+		if (SnowboardControl.isSnowboard(player) || !isOnSnow(player)) {
 			return;   // 单板不做雪面推进：那是“没人碰它自己往前”的来源之一
 		}
 		Vec3 motion = player.getDeltaMovement();
@@ -717,29 +716,29 @@ public final class SkiGlide {
 		return horizontal.length() > 0.01D ? horizontal.normalize() : new Vec3(0.0D, 0.0D, 1.0D);
 	}
 
-	/** 脚下（或身位）方块属于雪 / 冰标签即为雪面（滑行、雪粒子共用这一条；落地另有更宽的判定）。 */
-	public static boolean isOnSnowOrIce(Level level, BlockPos standing) {
-		BlockState below = level.getBlockState(standing.below());
-		if (below.is(BlockTags.SNOW) || below.is(BlockTags.ICE)) {
-			return true;
-		}
-		return level.getBlockState(standing).is(BlockTags.SNOW);
+	/**
+	 * 脚下（或身位）方块属于 {@link BlockTags#SNOW} 即为雪面（滑行、雪粒子共用这一条；落地另有更宽的判定）。
+	 * <b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
+	 */
+	public static boolean isOnSnow(Level level, BlockPos standing) {
+		return level.getBlockState(standing.below()).is(BlockTags.SNOW)
+				|| level.getBlockState(standing).is(BlockTags.SNOW);
 	}
 
 	/**
-	 * <b>落地用的雪面判定（比 {@link #isOnSnowOrIce} 宽）</b>：雪层只有 0.125 格高，落点很容易跨在
-	 * 雪层与它下面的石头上 —— 所以把脚底所在格、上一格、下两格都看一遍，任一是雪 / 冰就算砸在雪面上。
+	 * <b>落地用的雪面判定（比 {@link #isOnSnow} 宽）</b>：雪层只有 0.125 格高，落点很容易跨在
+	 * 雪层与它下面的石头上 —— 所以把脚底所在格、上一格、下两格都看一遍，任一是雪就算砸在雪面上。
+	 * <b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
 	 */
 	public static boolean isSnowLanding(Level level, BlockPos standing) {
-		return isSnowOrIceAt(level, standing)
-				|| isSnowOrIceAt(level, standing.above())
-				|| isSnowOrIceAt(level, standing.below())
-				|| isSnowOrIceAt(level, standing.below(2));
+		return isSnowAt(level, standing)
+				|| isSnowAt(level, standing.above())
+				|| isSnowAt(level, standing.below())
+				|| isSnowAt(level, standing.below(2));
 	}
 
-	private static boolean isSnowOrIceAt(Level level, BlockPos pos) {
-		var state = level.getBlockState(pos);
-		return state.is(BlockTags.SNOW) || state.is(BlockTags.ICE);
+	private static boolean isSnowAt(Level level, BlockPos pos) {
+		return level.getBlockState(pos).is(BlockTags.SNOW);
 	}
 
 	/**
@@ -785,24 +784,26 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * <b>脚底到下方雪 / 冰面的距离</b>（格）：往下 {@code range + 0.1} 格内命中的方块<b>本身是雪 / 冰</b>
+	 * <b>脚底到下方雪面的距离</b>（格）：往下 {@code range + 0.1} 格内命中的方块<b>本身是雪</b>
 	 * 才算数，否则返回 {@link Double#MAX_VALUE}。
 	 *
+	 * <p><b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
+	 *
 	 * <p>滑行声用它（{@code GlideAudioGate.isGliding}）：<b>声音的门槛是「离雪面多近」，而不是「脚下这一格
-	 * 是不是雪」</b> —— 用户 2026-11-24 的要求是「离雪面 2 格以内都算在滑、超过 2 格才没声」，
-	 * 而 {@link #isOnSnowOrIce} 看的是<b>脚底那一格</b>：人离地 1.5 格时脚下是空气、它已经是假了，
+	 * 是不是雪」</b> —— 口径是「离雪面 1.5 格以内都算在滑、超过 1.5 格才没声」，
+	 * 而 {@link #isOnSnow} 看的是<b>脚底那一格</b>：人离地两格时脚下是空气、它已经是假了，
 	 * 于是刚离地就断声。这里改成射线命中方块判定，离地多高都按同一个距离门槛说话。
 	 *
-	 * <p>射线打不到（贴得极近、起点已在方块内等边角情况）时退回 {@link #isOnSnowOrIce}，
+	 * <p>射线打不到（贴得极近、起点已在方块内等边角情况）时退回 {@link #isOnSnow}，
 	 * 返回 0 与 {@link Double#MAX_VALUE} 二选一 —— 贴地那一档的行为与改前逐字一致。
 	 */
 	public static double snowGroundDistance(Entity entity, double range) {
 		Level level = entity.level();
 		BlockHitResult hit = groundHit(entity, range);
 		if (hit == null) {
-			return isOnSnowOrIce(level, entity.blockPosition()) ? 0.0D : Double.MAX_VALUE;
+			return isOnSnow(level, entity.blockPosition()) ? 0.0D : Double.MAX_VALUE;
 		}
-		// 用 isSnowLanding（脚下 ±2 格任一格是雪/冰）而不是只认命中那一格：薄雪层没有碰撞箱时
+		// 用 isSnowLanding（脚下 ±2 格任一格是雪）而不是只认命中那一格：薄雪层没有碰撞箱时
 		// 射线会穿过它、打在下面的草 / 石头上了，只认命中格会把「站在薄雪上」判成「不是雪面」。
 		if (!isSnowLanding(level, hit.getBlockPos())) {
 			return Double.MAX_VALUE;
@@ -821,8 +822,8 @@ public final class SkiGlide {
 	}
 
 	/** 雪面的便捷重载：用玩家自己的位置。 */
-	private static boolean isOnSnowOrIce(ServerPlayer player) {
-		return isOnSnowOrIce(player.level(), player.blockPosition());
+	private static boolean isOnSnow(ServerPlayer player) {
+		return isOnSnow(player.level(), player.blockPosition());
 	}
 
 	private static void forgetPhysics(int id) {

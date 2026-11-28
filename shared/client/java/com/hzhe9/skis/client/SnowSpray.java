@@ -869,15 +869,15 @@ public final class SnowSpray {
 	 *
 	 * <p>三步，每一步都在拆前几版「一离地就没粒子」的一条隐含前提：
 	 * <ol>
-	 *   <li><b>先扫中心列</b>（脚底那一格）往下 {@link #SCAN_DEPTH} 格，看每一格本身是不是雪 / 冰
-	 *       （{@link BlockTags#SNOW} / {@link BlockTags#ICE}）—— 不猜 {@code blockPosition()} 下面是哪一格，
+	 *   <li><b>先扫中心列</b>（脚底那一格）往下 {@link #SCAN_DEPTH} 格，看每一格本身是不是雪
+	 *       （{@link BlockTags#SNOW}；只认雪，冰面按普通地面处理 ＝ 不扬雪）—— 不猜 {@code blockPosition()} 下面是哪一格，
 	 *       也不看碰撞形状（1 层雪没有碰撞盒，{@code level.clip} 会穿过去命到下面的石头）；</li>
 	 *   <li><b>中心列空手就扫 3×3 邻列</b>（{@link #SCAN_RADIUS}）—— 坡上 / 崖边一跳，雪面常在斜下方一格；</li>
 	 *   <li><b>用形状最高点算距离</b>：{@code 方块 y + getShape().max(Y)}（1 层雪 0.125、满方块 1.0），
 	 *       取脚下最高的候选，距离 = 脚底 y − 上表面，只有 ≤ {@link #AIR_RANGE} 才认。</li>
 	 * </ol>
 	 *
-	 * @return 雪面上表面 y（格）；{@link Double#NaN} = 这个距离内没有雪 / 冰面
+	 * @return 雪面上表面 y（格）；{@link Double#NaN} = 这个距离内没有雪面
 	 */
 	private static double snowSurface(ClientLevel level, Player player) {
 		BlockPos base = player.blockPosition();
@@ -936,7 +936,7 @@ public final class SnowSpray {
 			int y = topY - dy;
 			cursor.setY(y);                       // 复用同一个实例，不再 top.below(dy)
 			BlockState state = level.getBlockState(cursor);
-			if (!state.is(BlockTags.SNOW) && !state.is(BlockTags.ICE)) {
+			if (!state.is(BlockTags.SNOW)) {
 				continue;
 			}
 			double surface = y + state.getShape(level, cursor).max(Direction.Axis.Y);
