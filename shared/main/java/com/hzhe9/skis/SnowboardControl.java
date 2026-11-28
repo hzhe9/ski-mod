@@ -27,10 +27,10 @@ import net.minecraft.world.phys.Vec3;
  *       {@link #VEER_MAX_DEGREES} 6.4°/tick。W / S 只转向、<b>不加力</b>。</li>
  *   <li><b>速度方向自动回正</b>：只要处于<b>可改速度方向</b>的状态（贴地，或脚底 1.0 格内有方块且
  *       {@code vy ≤ 0} —— 见 {@link #isSpeedAlignable}），水平速度方向每 tick 朝<b>板轴</b>
- *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(9.0°/tick, |本 tick 身体转角|)} 掰，
+ *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0°/tick, |本 tick 身体转角|)} 掰，
  *       硬上限 45°，见 {@link #alignCarveHeading} —— 不需要在 carve 里，也没有「入弯基准」这种状态。
  *       起跳上升段 / 真腾空 / 长距离坠落速度方向一点不动（身体 / 模型照转），落地后才开始追 ——
- *       与双板同一条口径、同一个基准速度。</li>
+ *       与双板同一条口径（基准步长各用各的常量，单板这边是 {@link #ALIGN_BASE_DEGREES_PER_TICK}）。</li>
  * </ul>
  *
  * <p><b>板轴是「有符号轴」，所以空中转超过 90° 在视觉上表现为「转到极限」（C）</b>：
@@ -134,7 +134,7 @@ public final class SnowboardControl {
 	 * 没在 carve 写 0）。
 	 *
 	 * <p>只给 {@link #alignCarveHeading} 算落地回正步长用：步长取
-	 * {@code max(AlpineSkiControl.ALIGN_DEGREES_PER_TICK, |这个值|)} —— 速度每 tick 至少要追上身体转过的量，
+	 * {@code max(ALIGN_BASE_DEGREES_PER_TICK, |这个值|)} —— 速度每 tick 至少要追上身体转过的量，
 	 * 否则会重现「速度永久落在身体后面」的老 bug。两端各一张（见 {@link #table}）。
 	 */
 	private static final IdMap<Float> TURN_STEP_SERVER = new IdMap<>();
@@ -254,16 +254,24 @@ public final class SnowboardControl {
 	 *
 	 * <p>它是「2 倍档 24.0」与「同步前 12.0」之间的回调值（<b>16.0 ＝ 12.0 × 4/3</b>，与半径同比例）。
 	 * <p><b>它不是回正步长的来源</b>：{@link #alignCarveHeading} 的步长是
-	 * {@code max(AlpineSkiControl.ALIGN_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}（见那个方法），
+	 * {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}（见那个方法），
 	 * 所以「速度追不上身体」那条老问题由构造保证 —— 身体转角上限就是本常量，步长自动跟到 16.0，
 	 * 仍远小于 {@link #ALIGN_MAX_STEP_DEGREES} 45.0。
 	 */
 	private static final double TURN_MAX_DEGREES_PER_TICK = 16.0D;
 	/**
+	 * <b>落地回正的基准步长</b>（度/tick）：{@link #alignCarveHeading} 实际步长的下限 —— 直行 / 没在 carve 时
+	 * 步长就是它，身体转过更快时由「速度不能落后于身体」抬到 {@link #TURN_MAX_DEGREES_PER_TICK}。
+	 *
+	 * <p><b>9.0°/tick ≈ 180°/s</b>。这是<b>单板自己的</b>量，不与双板共用：双板的贴地对齐另有
+	 * {@code AlpineSkiControl#ALIGN_DEGREES_PER_TICK}，两块板各调各的，改一边不影响另一边。
+	 */
+	private static final double ALIGN_BASE_DEGREES_PER_TICK = 9.0D;
+	/**
 	 * <b>落地回正的单步硬上限</b>（度）：{@link #alignCarveHeading} 每 tick 最多把速度方向朝<b>板轴</b>掰多少度。
 	 *
-	 * <p><b>实际步长不是这个值</b>，而是 {@code max(AlpineSkiControl.ALIGN_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}
-	 * —— 与双板同一个基准速度（9°/tick），再让「速度不能落后于身体」这条硬性条件兜底（见
+	 * <p><b>实际步长不是这个值</b>，而是 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}
+	 * —— 单板自己的基准速度（9°/tick），再让「速度不能落后于身体」这条硬性条件兜底（见
 	 * {@link #alignCarveHeading} 的 javadoc，那里写着为什么不能写死 9.0）。本常量只兜一个
 	 * <b>单次不越过半圈</b>的上限：45° &lt; 90°，所以一次旋转永远走短弧、不会绕远路。
 	 *
@@ -511,7 +519,7 @@ public final class SnowboardControl {
 	 * 所以单板的 {@code TURN_*} / {@code VEER_*} 在原值上再 ×2（半径 4.0 → 2.0、下限 2.0 → 4.0、
 	 * 上限 12.0 → 24.0、{@code VEER_MAX} 4.8 → 9.6、{@code VEER_SMOOTHING} 0.58 → 0.82），
 	 * <b>只动单板</b> —— 双板的 {@code TURN_RATE_DEGREES} 4.0 / {@code VIEW_TURN_RATE_DEGREES} 4.8
-	 * 与 {@code ALIGN_DEGREES_PER_TICK} 9.0 保持拆表那批的值不变。
+	 * 没跟着翻（贴地对齐的 {@code ALIGN_DEGREES_PER_TICK} 后来单独调过，见那边的常量）。
 	 * <b>第三次是回调（不是翻倍）</b>：2 倍档的 24°/tick 实测转得过快，{@code TURN_*} / {@code VEER_*}
 	 * 一起缩到 2 倍档的 2/3（半径 2.0 → 3.0、下限 4.0 → 3.0、上限 24.0 → 16.0、{@code VEER_MAX} 9.6 → 6.4、
 	 * {@code VEER_SMOOTHING} 0.82 → 0.5467），落点见 {@link #TURN_RADIUS_BLOCKS}。
@@ -1100,10 +1108,10 @@ public final class SnowboardControl {
 	 * <p>为什么每 tick 都要这一道：同一 tick 里还有别的写者（回落加速沿当前方向加长、动量托底、
 	 * 碰撞裁剪）会把方向拽偏，这一道是最后一个写速度的地方，收的就是这些残留。
 	 *
-	 * <p><b>每 tick 的步长 ＝ {@code max(AlpineSkiControl.ALIGN_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}，
-	 * 再夹到 {@link #ALIGN_MAX_STEP_DEGREES} 45°</b> —— <b>与双板同一个基准速度</b>：双板落地后是把速度方向
-	 * 朝身体前方按 {@code AlpineSkiControl.ALIGN_DEGREES_PER_TICK} 9.0°/tick 掰（{@code alignVelocity}），
-	 * 单板这里用同一个 9.0 当基准，只是目标量换成<b>板轴</b>（左 / 右，由 {@link #boardSide} 定），
+	 * <p><b>每 tick 的步长 ＝ {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}，
+	 * 再夹到 {@link #ALIGN_MAX_STEP_DEGREES} 45°</b> —— 9.0 是<b>单板自己的</b>基准步长
+	 * （{@link #ALIGN_BASE_DEGREES_PER_TICK}，与双板的 {@code AlpineSkiControl#ALIGN_DEGREES_PER_TICK}
+	 * 完全解耦，两块板各调各的），目标量是<b>板轴</b>（左 / 右，由 {@link #boardSide} 定），
 	 * 不是身体前后。
 	 *
 	 * <p><b>为什么不能写死 9.0（为什么是 max 而不是常量）</b>：单板的身体每 tick 最多转
@@ -1112,7 +1120,8 @@ public final class SnowboardControl {
 	 * 9.0 &lt; 16.0，每 tick 都留下 16.0 − 9.0 的残量、越累越多，速度方向会<b>永久</b>落在身体后面
 	 * （旧版是靠「回正上限 12.5 必须严格大于 12.0」这种两个常量的大小关系来堵）。取
 	 * {@code max(9.0, |本 tick 身体转角|)} 之后，速度每 tick 至少追上身体转过的量，残量不累积 ——
-	 * 不变量由构造保证。直行 / 没在 carve 时本 tick 转角是 0，步长就退回 9.0，与双板落地对齐完全一样。
+	 * 不变量由构造保证。直行 / 没在 carve 时本 tick 转角是 0，步长就退回 9.0
+	 * （{@link #ALIGN_BASE_DEGREES_PER_TICK}）。
 	 *
 	 * <p><b>为什么上限是 45°</b>：残差最多 180°，单步必须 &lt; 90° 才能保证走短弧；45° 同时远大于实际可能的
 	 * 步长（身体转角上限 24.0），所以正常滑行永远碰不到它，纯粹是兜底。
@@ -1144,11 +1153,11 @@ public final class SnowboardControl {
 		if (Math.abs(errDeg) <= ALIGN_DEAD_ZONE_DEGREES) {
 			return;   // 死区：差不到 0.05° 就别写、别发包（既防抖，也防每 tick 多发一份同步）
 		}
-		// 步长：与双板同一个基准 9.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 9.0，见本方法 javadoc），
+		// 步长：单板自己的基准 9.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 9.0，见本方法 javadoc），
 		// 最后夹到单次不越过半圈的硬上限（45°）。本 tick 身体转角由 applyCarve 写进 TURN_STEP_* 表。
 		float bodyTurn = Math.abs(table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).getOrDefault(entityId, 0.0F));
 		float maxStep = Math.min(ALIGN_MAX_STEP_DEGREES,
-				(float) Math.max(AlpineSkiControl.ALIGN_DEGREES_PER_TICK, bodyTurn));
+				(float) Math.max(ALIGN_BASE_DEGREES_PER_TICK, bodyTurn));
 		float stepDeg = Mth.clamp(errDeg, -maxStep, maxStep);
 		rotateVelocity(entity, stepDeg);   // 按限幅后的角度**旋转**速度方向（大小与 y 都不动）
 	}
@@ -1161,8 +1170,7 @@ public final class SnowboardControl {
 	 * <p><b>真腾空时身体 / 模型照转、速度方向一点不动</b>：从高处落下时照样能转板（视角 / 身体都跟手），
 	 * 但这一 tick 的 {@code delta} <b>只写进 {@code BODY_YAW}，不旋转速度</b> —— 空中改速度方向会把人
 	 * 「拽」着走（落点跟着偏），这条口径与双板完全一致（{@code AlpineSkiControl} 空中只转身体 / 视角）。
-	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(9.0, |本 tick 转角|)} 追赶，
-	 * 「落地方向跟上」的手感与双板同一个基准速度。
+	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 转角|)} 追赶。
 	 *
 	 * <p><b>「能不能转速度」与回正共用同一个判据 {@link #isSpeedAlignable}</b>（不在这里另写一份
 	 * {@code onGround()}）：贴地，或脚底 {@link #NEAR_GROUND_RANGE} 1.0 格内有方块且 {@code vy ≤ 0}。

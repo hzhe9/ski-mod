@@ -33,7 +33,7 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p><b>转向期间速度方向由身体朝向推导</b>（{@link #alignTurnHeading}）：只要这一 tick {@code BODY_YAW}
  * 真的被 {@link #turnBody} / {@link #turnTowardView} 转过，整 tick 末尾就把水平速度方向<b>直接写成</b>
- * 「入弯方向角 + 身体累计转角」—— 模型转多少、速度方向就转多少。上面那条 {@code alignVelocity} 是 9°/tick 的
+ * 「入弯方向角 + 身体累计转角」—— 模型转多少、速度方向就转多少。上面那条 {@code alignVelocity} 是 13.5°/tick 的
  * <b>限幅趋近</b>，空中 / 按 S 时干脆不跑，所以只靠它速度会落后于身体；末尾这一道锁定把偏角钉在「入弯时的
  * 身体−速度偏角」上，不再逐 tick 拉大。<b>只在地面上生效</b>：空中身体照旧能转，但速度方向由惯性保持、
  * 一点都不改（不然下落加速会沿转身后的新朝向叠加）。<b>与单板的 {@code SnowboardControl#alignCarveHeading}
@@ -348,17 +348,17 @@ public final class AlpineSkiControl {
 
 	/**
 	 * <b>双板落地对齐的速度方向步长</b>（度/tick）：贴地后把水平速度的<b>方向</b>朝身体前方
-	 * 每 tick 最多掰这么多度 —— <b>9.0°/tick ≈ 180°/s，落地后一两 tick 就把速度方向掰到朝向上</b>
-	 * （转完身落地不再「方向不跟、不跟手」）。
+	 * 每 tick 最多掰这么多度 —— <b>13.5°/tick ≈ 270°/s，落地后一两个 tick 就把速度方向掰到朝向上</b>
+	 * （转完身落地不再「方向不跟、不跟手」）；180° 背身约 14 tick ≈ 0.7 s。
 	 *
 	 * <p>只转方向、不动大小；按 S（刹车 / 倒滑）那一 tick 不对齐（见 {@link #shouldAlignOnGround}）。
-	 * 调手感：调「落地后方向跟上得多快」—— 180°/s 是「立刻跟上但不闪」的档；嫌跳改 5、嫌拖改 14。
+	 * 调手感：调「落地后方向跟上得多快」—— 270°/s 是「立刻跟上但不闪」的档；嫌跳改 10、嫌拖改 18。
 	 *
-	 * <p><b>单板也读这个值</b>：{@code SnowboardControl#alignCarveHeading} 落地后的追赶步长基准就是它
-	 * （两块板落地后回正同一个基准速度，见那边的常量 {@code ALIGN_MAX_STEP_DEGREES} 的注释）。
-	 * 所以这里不加 {@code private}（同包可见），改这个数两块板一起动。
+	 * <p><b>只服务双板</b>：单板有自己的一份基准步长，见 {@code SnowboardControl} 的
+	 * {@code ALIGN_BASE_DEGREES_PER_TICK}（那边自己读、不再借用这个常量）。这里保留包内可见性
+	 * 只是不给 {@code private}，改这个数<b>只影响双板</b>。
 	 */
-	static final double ALIGN_DEGREES_PER_TICK = 9.0D;
+	static final double ALIGN_DEGREES_PER_TICK = 13.5D;
 
 	private AlpineSkiControl() {
 	}
@@ -716,7 +716,7 @@ public final class AlpineSkiControl {
 	 * {@code hurtMarked = true}（不置会被客户端的移动预测抹掉）。
 	 *
 	 * <p>残差用 {@link Mth#wrapDegrees(float)} 算（−180…180），所以「已经转过身」时也是走<b>短的那条</b>弧、
-	 * 不会绕远路；每 tick 只转 {@link #ALIGN_DEGREES_PER_TICK} 9° ≈ 180°/s，落地后一两 tick 就朝上。
+	 * 不会绕远路；每 tick 只转 {@link #ALIGN_DEGREES_PER_TICK} 13.5° ≈ 270°/s，落地后一两个 tick 就朝上。
 	 * 方向角与 {@code BODY_YAW} 同一套参数化：{@code 方向角 = atan2(−x, z)}，yaw 增大 ＝ 向右转
 	 * （与 {@code SnowboardControl#rotateVelocity} 的旋转公式一致）。
 	 *
