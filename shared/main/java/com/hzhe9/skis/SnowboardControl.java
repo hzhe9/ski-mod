@@ -382,13 +382,13 @@ public final class SnowboardControl {
 	/** <b>单板</b>：摔倒扣血的上限（4.0 ＝ 偏差 180° 扣 2 颗心、90° 扣 1 颗心）；为什么用 {@code generic()} 而不是 {@code fall()} 见 {@link AirTuningSpec}。 */
 	private static final double CRASH_DAMAGE_MAX = 4.0D;
 	/**
-	 * <b>单板：净落奖励</b>（水平速度倍率，<b>1.15</b>）：这一趟真的翻过（落地角度 ≠ 0 mod 360）
-	 * 且干净落地时，水平速度 ×1.15，<b>多出来的那一份在 3 秒内线性衰减到 0</b>（相当于一小段冲刺，
+	 * <b>单板：净落奖励</b>（水平速度倍率，<b>1.30</b>）：这一趟真的翻过（落地角度 ≠ 0 mod 360）
+	 * 且干净落地时，水平速度 ×1.30，<b>多出来的那一份在 3 秒内线性衰减到 0</b>（相当于一小段冲刺，
 	 * 衰退期间允许短暂超过 {@link #MAX_SPEED}）—— 用户 2026-11-24 由「一次性瞬间加速」改成本条。
 	 * 判据与写法在 {@link SkiAir#applyLanding}、衰减在 {@code SkiGlide}（只在服务端写）。
-	 * 想更猛改 1.25，想几乎没有感觉改 1.08，{@code 1.0} ＝ 关闭。
+	 * 想更猛改 1.45，想几乎没有感觉改 1.10，{@code 1.0} ＝ 关闭。
 	 */
-	private static final double FLIP_LANDING_BOOST = 1.15D;
+	private static final double FLIP_LANDING_BOOST = 1.30D;
 
 	/**
 	 * 单板这一份起跳 / 空翻数值（状态机在 {@link SkiAir}，数值留在这里，容器、表长校验与
