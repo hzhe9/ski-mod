@@ -287,12 +287,11 @@ public final class SnowboardControl {
 	/**
 	 * <b>「贴着地面」的距离容差</b>（格）：脚底往下这么多格内有碰撞方块，就算「离地很近」。
 	 *
-	 * <p><b>两块板共用这一个常量</b>（它在 {@code SnowboardControl} 里只是历史上的位置）。它现在<b>只服务贴地判定</b>：
-	 * <ul>
-	 *   <li><b>单板能不能改速度方向</b>（{@link #isSpeedAlignable}）：{@code onGround()} 为假时，
-	 *       距离 ≤ 本值<b>且</b> {@code vy ≤ 0} 仍算贴着坡面在滑，{@link #alignCarveHeading} /
-	 *       {@link #applyCarve} 照旧转速度。</li>
-	 * </ul>
+	 * <p><b>两块板共用这一个常量</b>（它在 {@code SnowboardControl} 里只是历史上的位置）：
+	 * <b>两块板的「能不能改速度方向」共用这一条</b> —— 判据本体是 {@link SkiGlide#isNearGroundForSpeed}
+	 * （{@code onGround()} 为真，或距离 ≤ 本值<b>且</b> {@code vy ≤ 0}），单板经
+	 * {@link #isSpeedAlignable}、双板经 {@code AlpineSkiControl#shouldAlignOnGround} 各自委托过来，
+	 * 不要在任一侧另写一份数值。
 	 *
 	 * <p><b>空中站姿与它无关</b>：姿势那边<b>只看「这一趟是不是跳的」</b>（{@code SkiAir.airPoseBlend} 读
 	 * {@code AirState#jumpedThisAir}，0 / 1 两值，非跳跃的腾空保持地面姿势）—— 曾经有过一个
@@ -1027,8 +1026,12 @@ public final class SnowboardControl {
 	}
 
 	/**
-	 * <b>这一 tick 能不能改速度方向</b>（单板专用）：单板的 {@link #alignCarveHeading}（回正）与
-	 * {@link #applyCarve}（carve 时让速度跟着身体转）<b>共用这一处判定</b>：两处各写一份一定会漂移。
+	 * <b>这一 tick 能不能改速度方向</b>（单板侧入口；判据本体在 {@link SkiGlide#isNearGroundForSpeed}）：
+	 * 单板的 {@link #alignCarveHeading}（回正）与 {@link #applyCarve}（carve 时让速度跟着身体转）
+	 * <b>共用这一处判定</b>：两处各写一份一定会漂移。
+	 *
+	 * <p><b>这是委托，不是第二份</b>：双板的 {@code AlpineSkiControl#shouldAlignOnGround} 走的是同一个
+	 * {@link SkiGlide#isNearGroundForSpeed}，两块板「能不能改速度方向」的贴地口径只有一处定义。
 	 *
 	 * <p>判据（按顺序）：
 	 * <ol>
@@ -1055,11 +1058,7 @@ public final class SnowboardControl {
 	 * 所以「空中不改速度方向」这条规则完好 —— 只是不再把坡面抖动那几 tick 误判成空中。
 	 */
 	public static boolean isSpeedAlignable(Entity entity) {
-		if (entity.onGround()) {
-			return true;
-		}
-		return entity.getDeltaMovement().y <= 0.0D
-				&& SkiGlide.groundDistance(entity, NEAR_GROUND_RANGE) <= NEAR_GROUND_RANGE;
+		return SkiGlide.isNearGroundForSpeed(entity);
 	}
 
 	/**

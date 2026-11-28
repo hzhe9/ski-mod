@@ -747,8 +747,9 @@ public final class SkiGlide {
 	 *
 	 * <p>客户端与服务端都能用（{@code Level#clip} 两边都有）—— 雪粒子、滑行声、落地免伤都用它。
 	 * 判定一律是「离地 ≤ range」而不是 {@code onGround}（滑下坡时人常常一两 tick 没踩着地）。
-	 * 单板的速度回正 / carve 转速度也用它：{@code SnowboardControl.isSpeedAlignable} 在
-	 * {@code onGround} 为假时按「1.0 格内且 vy ≤ 0」再判一次（兜坡面抖动）。
+	 * 两块板的<b>速度方向回正 / carve 转速度</b>也用它：能不能改速度方向统一走
+	 * {@link #isNearGroundForSpeed}（单板 {@link SnowboardControl#isSpeedAlignable}、双板
+	 * {@link AlpineSkiControl#shouldAlignOnGround} 都委托给它，不各写一份）。
 	 */
 	public static double groundDistance(Entity entity, double range) {
 		BlockHitResult hit = groundHit(entity, range);
@@ -756,6 +757,30 @@ public final class SkiGlide {
 			return Double.MAX_VALUE;
 		}
 		return entity.position().y - hit.getLocation().y;
+	}
+
+	/**
+	 * <b>这一 tick 能不能改水平速度方向</b>（两块板共用的<b>唯一</b>贴地判定）：
+	 * 单板的 {@link SnowboardControl#isSpeedAlignable} 与双板的 {@link AlpineSkiControl#shouldAlignOnGround}
+	 * 都直接委托这里，<b>不要另写第二份</b>。
+	 *
+	 * <p>判据（按顺序）：
+	 * <ol>
+	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
+	 *   <li>否则：{@link #groundDistance}(entity, {@link SnowboardControl#NEAR_GROUND_RANGE}) ≤ 该值
+	 *       <b>且</b> {@code entity.getDeltaMovement().y ≤ 0}（下落或平飞）→ <b>能</b>；</li>
+	 *   <li>其余 → <b>不能</b>。</li>
+	 * </ol>
+	 *
+	 * <p>第 2 条的 1.0 格容差兜的是<b>坡面 {@code onGround} 抖动</b>（滑下坡时实体 tick 先位移再落地，
+	 * 斜面上下坠那一 tick 就没踩着方块）；{@code vy ≤ 0} 把起跳 / 上升段挡在外面 —— 两板同一口径。
+	 */
+	public static boolean isNearGroundForSpeed(Entity entity) {
+		if (entity.onGround()) {
+			return true;
+		}
+		return entity.getDeltaMovement().y <= 0.0D
+				&& groundDistance(entity, SnowboardControl.NEAR_GROUND_RANGE) <= SnowboardControl.NEAR_GROUND_RANGE;
 	}
 
 	/**
