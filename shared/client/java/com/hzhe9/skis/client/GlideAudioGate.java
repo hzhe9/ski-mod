@@ -34,13 +34,16 @@ public final class GlideAudioGate {
 	}
 
 	/**
-	 * 穿板 + 脚下这一格是雪（落地闷响与免摔伤共用同一口径，见 {@link SkiGlide#isOnSnow}）。
+	 * 穿板 + 脚底踩在雪面上（落地闷响与免摔伤共用同一口径，见 {@link SkiGlide#isOnSnow(Entity)}）。
 	 * 只认雪；冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
+	 *
+	 * <p>判据读的是 {@link SkiGlide#scanGround} 那一次扫描的雪面距离（脚底离雪面上表面 ≤ 0.05 格算踩上），
+	 * 不再自己查「脚下这一格」的方块 —— 与扬雪 / 滑行音 / 落地对齐同一份测量、同一 tick 内只扫一次。
 	 */
 	public static boolean isBoardedOnSnow(Entity entity) {
 		return entity instanceof Player player
 				&& isBoarded(player)
-				&& SkiGlide.isOnSnow(player.level(), player.blockPosition());
+				&& SkiGlide.isOnSnow(player);
 	}
 
 	/**

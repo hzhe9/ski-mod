@@ -7,6 +7,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -60,6 +61,16 @@ public final class SkiGlide {
 	private static final int SCAN_DEPTH = 3;
 	/** 允许脚底陷进地面这么多格（站在雪层里 / 雪压到腿）仍然算「在地面上」。 */
 	private static final double EMBED_TOLERANCE = 0.35D;
+	/**
+	 * <b>「踩在雪上」的距离容差</b>（格）：{@link #isOnSnow(Entity)} 的门槛 ——
+	 * 脚底到雪面上表面（{@link GroundScan#snowGap()}）这么多以内就算踩在雪上（含轻微陷进雪层）。
+	 *
+	 * <p><b>它和 1.5 格那三条不是一回事</b>：滑行音 {@code GlideSounds#GROUND_RANGE} / 扬雪
+	 * {@code SnowSpray#AIR_RANGE} / 贴地 {@code SnowboardControl#NEAR_GROUND_RANGE} 判的是
+	 * 「离地多近还看得见 / 听得见 / 还能改速度方向」，这里判的是<b>脚是不是真的在雪面上</b>
+	 * （雪面推进、落地闷响用）。所以不要把它们并成一个数。
+	 */
+	private static final double SNOW_TOUCH_GAP = 0.05D;
 
 	/** 下落加速曲线的指数：1 = 线性、0.5 = 开方；0.7 = 略缓的边际递减（越小衰减越猛）。 */
 	private static final double FALL_GAIN_EXPONENT = 1.0D;   // 1.0 = 线性：加速只跟累计格数成正比，掉多少格换多少速度，可预期
@@ -99,6 +110,14 @@ public final class SkiGlide {
 	private static final int MOMENTUM_HIT_TICKS_BEFORE_DECAY = 3;
 	/** 动量低于这个值就丢掉。 */
 	private static final double MOMENTUM_MIN = 0.02D;
+	/**
+	 * <b>速度方向回正的死区</b>（度）：{@link #rotateHorizontalToward} 里角差小于它就当已经对上 ——
+	 * 不写速度、不发包（防抖，也防每 tick 多发一份同步包）。
+	 *
+	 * <p><b>两块板共用这一个常量</b>（单板 {@code SnowboardControl#alignCarveHeading} 用它，双板
+	 * {@code AlpineSkiControl#alignVelocity} 合并后也用它 —— 双板以前没有死区，多出来的 0.05° 不可见）。
+	 */
+	public static final float ALIGN_DEAD_ZONE_DEGREES = 0.05F;
 
 	/** 玩家实体 id → 上一 tick 的 Y。 */
 	private static final IdMap<Double> LAST_Y = new IdMap<>();
@@ -556,7 +575,7 @@ public final class SkiGlide {
 		// 撞墙累计（两板共用这条物理骨架）：撞一下 +1、不撞清零。
 		// 单 tick 就砍半会把「坡面上蹭一下」当成撞墙 —— 起弯时速度被清零一半，整段弯再也回不来。
 		// 这里只数不砍，砍不砍看下面连续多少 tick（**门槛只给单板用**，双板撞一下即砍）。
-		int hitTicks = player.horizontalCollision ? HIT_TICKS.getOrDefault(id, 0) + 1 : 0;
+		int hitTicks = SkiGlide.isAgainstWall(player) ? HIT_TICKS.getOrDefault(id, 0) + 1 : 0;
 		if (hitTicks > 0) {
 			HIT_TICKS.put(id, hitTicks);
 		} else {
@@ -599,7 +618,7 @@ public final class SkiGlide {
 		//           坡面上偶尔一次 horizontalCollision 不该被当成撞墙砍半，否则整段弯的速度回不来；
 		//           **正在 carve 时一律不砍（A-3）**：见下面那段注释；
 		//   双板 —— 撞一下即砍（与 0bbc10c 相同：horizontalCollision 为真就乘 MOMENTUM_DECAY_ON_HIT）。
-		boolean hitDecay = player.horizontalCollision
+		boolean hitDecay = SkiGlide.isAgainstWall(player)
 				&& (!board || (!carving && hitTicks >= MOMENTUM_HIT_TICKS_BEFORE_DECAY));
 		// A-3：单板 carve 期间整段豁免这次砍半（门槛 3 tick 与非 carve 的贴墙硬滑都保留）。
 		// ①「撞墙」在弯里是 carve 自己造出来的：每 tick 16° 把速度扫过方块面，弧的上坡半段速度指向坡面，
@@ -713,7 +732,10 @@ public final class SkiGlide {
 		player.hurtMarked = true;
 	}
 
-	/** 雪面上的推进（只认雪；冰面按普通地面处理）：正在移动就沿移动方向补一点。 */
+	/**
+	 * 雪面上的推进（只认雪；冰面按普通地面处理）：正在移动就沿移动方向补一点。
+	 * 判据是 {@link #isOnSnow(Entity)} —— 读本 tick 那次扫描的雪面距离，不另查方块。
+	 */
 	private static void glidePush(ServerPlayer player) {
 		if (SnowboardControl.isSnowboard(player) || !isOnSnow(player)) {
 			return;   // 单板不做雪面推进：那是“没人碰它自己往前”的来源之一
@@ -776,12 +798,18 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * 脚下（或身位）方块属于 {@link BlockTags#SNOW} 即为雪面（滑行、雪粒子共用这一条；落地另有更宽的判定）。
-	 * <b>只认雪</b>：冰面按普通地面处理（没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
+	 * <b>脚底踩在雪面上</b>（雪面推进 {@link #glidePush} 与落地闷响
+	 * {@code client/GlideAudioGate#isBoardedOnSnow} 共用这一条）：只认雪（{@link BlockTags#SNOW}，
+	 * 冰按普通地面处理 —— 没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
+	 *
+	 * <p><b>读的是扫描结果，不再每 tick 多查几次方块</b>：取 {@link #scanGround}(entity) 的
+	 * {@link GroundScan#snowGap()}，脚底到<b>雪面上表面</b> ≤ {@link #SNOW_TOUCH_GAP}（0.05 格）即为真
+	 * （轻微陷进雪层也算 —— 差值是负的，同样落在这条门槛里）。与扬雪 / 滑行音 / 落地对齐读<b>同一份扫描</b>
+	 * （同一 tick 内只扫一次，结果在 {@link #GROUND_SCAN} 里复用），所以「脚在不在雪上」与
+	 * 「离雪面多近」现在是同一个测量出来的两个阈值，不会再出现一处说踩在雪上、另一处说离地很远。
 	 */
-	public static boolean isOnSnow(Level level, BlockPos standing) {
-		return level.getBlockState(standing.below()).is(BlockTags.SNOW)
-				|| level.getBlockState(standing).is(BlockTags.SNOW);
+	public static boolean isOnSnow(Entity entity) {
+		return scanGround(entity).snowGap() <= SNOW_TOUCH_GAP;
 	}
 
 	/**
@@ -832,6 +860,35 @@ public final class SkiGlide {
 		GroundScan scan = computeGroundScan(level, entity);
 		GROUND_SCAN.put(id, new CachedScan(gameTime, clientSide, level, scan));
 		return scan;
+	}
+
+	/**
+	 * {@link #scanGround} 的<b>允许陈旧</b>版本：缓存条目离当前 tick 不超过 {@code maxAgeTicks}
+	 * 就直接返回它（不重扫）。
+	 *
+	 * <p><b>只给扬雪用</b>（{@code client/SnowSpray} 改成了每 2 tick 扫一次：偶数 tick 正常扫，
+	 * 奇数 tick 读上一 tick 的结果）。粒子密度 / 数量 / 寿命一点没改 —— 降的只是<b>扫描频率</b>，
+	 * 不是发射频率：1 tick 的陈旧在画面上看不出来（脚底与雪面 1 tick 挪不出视野）。
+	 *
+	 * <p><b>对齐 / 滑行音不许走这条</b>：它们的判据（能不能改速度方向、还有没有切雪声）必须当 tick 成立，
+	 * 所以那两个继续调 {@link #scanGround}（同 tick 有缓存就命中，没有就真扫）。
+	 *
+	 * <p>命中条件与 {@link #scanGround} 相同（同一个 {@code Level}、同一端），只是 {@code gameTime}
+	 * 放宽成 {@code [当前 − maxAgeTicks, 当前]}；没有可用缓存时<b>照常扫一次</b>并把结果写进缓存
+	 * （返回的永远是一个值，不会因为「太旧」而漏掉雪面）。
+	 */
+	public static GroundScan scanGroundStale(Entity entity, int maxAgeTicks) {
+		Level level = entity.level();
+		long gameTime = level.getGameTime();
+		boolean clientSide = level.isClientSide();
+		CachedScan cached = GROUND_SCAN.get(entity.getId());
+		if (cached != null && cached.clientSide() == clientSide && cached.level() == level) {
+			long age = gameTime - cached.gameTime();
+			if (age >= 0L && age <= maxAgeTicks) {
+				return cached.scan();   // 陈旧但可接受（扬雪专用）
+			}
+		}
+		return scanGround(entity);   // 没有可用缓存：照常扫一次（同时写回当前 tick 的缓存）
 	}
 
 	/** {@link #scanGround} 的本体：扫一圈列（中心 + 3×3）、每列往下 {@link #SCAN_DEPTH} 格。 */
@@ -903,9 +960,70 @@ public final class SkiGlide {
 				&& scanGround(entity).terrainGap() <= SnowboardControl.NEAR_GROUND_RANGE;
 	}
 
-	/** 雪面的便捷重载：用玩家自己的位置。 */
-	private static boolean isOnSnow(ServerPlayer player) {
-		return isOnSnow(player.level(), player.blockPosition());
+	/**
+	 * <b>「这一 tick 顶着墙」的唯一判据</b>：两块板所有「顶墙那一 tick 别干活」的判断都走这里，
+	 * 不要再各自读 {@code entity.horizontalCollision}。
+	 *
+	 * <p><b>为什么顶墙 tick 要区别对待</b>：{@code Entity#move} 对碰撞方向做<b>逐轴裁剪</b> ——
+	 * 这一 tick 刚掰过去（或刚跟着身体转过去）的那点转角会在同一个 tick 的 {@code move()} 里被整个削掉，
+	 * 位移一点没变，却把「板轴 / 身体前方 vs 实际位移」的夹角白白拉开一次（法线垂直于板轴时最坏 90°：
+	 * 沿轴分量被清掉、只剩垂直分量）。更糟的是它还会打断 {@link #HIT_TICKS} 的连续撞墙计数
+	 * （方向被掰歪后下一 tick 不再撞同一条法线），{@code MOMENTUM_HIT_TICKS_BEFORE_DECAY} 3 tick 的门槛
+	 * 永远攒不满，顶墙该收的减速一项也收不到。所以：<b>回正、carve 的速度旋转在顶墙 tick 都跳过</b>，
+	 * 离开墙那一 tick 再按正常步长收。
+	 *
+	 * <p>反过来，撞墙 tick 该<b>补速</b>（{@code SnowboardControl.guardCarveSpeed}）：补速是沿裁剪后剩下的
+	 * 方向等比缩放，不会把人往墙里推；撞墙 tick 的补速封顶也读这同一个谓词。
+	 */
+	public static boolean isAgainstWall(Entity entity) {
+		return entity.horizontalCollision;
+	}
+
+	/**
+	 * <b>把水平速度方向朝目标角掰一步</b>（两块板共用的<b>唯一</b>旋转核心）：
+	 * 残差用 {@link Mth#wrapDegrees} 取最短角差、夹到 ±{@code maxStepDegrees}、再<b>绕 Y 旋转</b>水平分量
+	 * （大小与 {@code y} 都不动），写回 {@code setDeltaMovement} 并置 {@code hurtMarked = true}
+	 * （服务端不置会被客户端的移动预测抹掉；客户端不置则服务端不知道速度变了）。
+	 *
+	 * <p><b>它只做数学，不管「该不该掰」</b>：贴地 / {@code vy} / 按 S / 失控 / 顶墙这些判据留在各自板那边
+	 * （单板 {@code SnowboardControl#alignCarveHeading}，双板 {@code AlpineSkiControl#canAlignOnGround}），
+	 * 目标角与步长也各算各的 —— 单板的目标是<b>板轴</b>、步长 {@code min(45, max(9.0, |本 tick 身体转角|))}；
+	 * 双板的目标是<b>身体前方</b>、步长固定 9.0。这里只保证三件事逐位一致：旋转公式、死区、写回方式。
+	 *
+	 * <p><b>死区</b>（{@link #ALIGN_DEAD_ZONE_DEGREES} 0.05°）：角差在死区内就当已经对上 ——
+	 * 不写、不发包（既防抖，也防每 tick 多发一份同步包）。<b>两块板共用这一个死区</b>：双板以前没有死区，
+	 * 合并后多了一条 0.05° 的门槛，效果是「基本对齐时不再每 tick 写一次速度」，实测不可见。
+	 *
+	 * <p><b>角度口径</b>：{@code targetDegrees} 用 {@code toDegrees(atan2(z, x))} 那套（单板的板轴就是按它算的）；
+	 * 双板的 {@code BODY_YAW} 是 {@code atan2(−x, z)} 口径，两者差恒定 90°，由调用方加 90° 换算过来 ——
+	 * 旋转本身两边公式相同（yaw 增大 ＝ 向右转 ＝ {@code x·cos − z·sin / z·cos + x·sin}）。
+	 *
+	 * @param targetDegrees 目标方向角（度，{@code atan2(z, x)} 口径）
+	 * @param maxStepDegrees 本 tick 最多转多少度（正数；调用方的上限，如单板 45° / 双板 9.0°）
+	 * @return 这一 tick 有没有真的改过速度（死区 / 没速度 / 步长为 0 时为 {@code false}）
+	 */
+	public static boolean rotateHorizontalToward(Entity entity, float targetDegrees, float maxStepDegrees) {
+		Vec3 motion = entity.getDeltaMovement();
+		if (motion.x * motion.x + motion.z * motion.z < 1.0E-6D) {
+			return false;   // 没有水平速度：没有方向可掰（与旧的 rotateVelocity 同一条门槛）
+		}
+		float currentDegrees = (float) Math.toDegrees(Math.atan2(motion.z, motion.x));
+		float residual = Mth.wrapDegrees(targetDegrees - currentDegrees);
+		if (Math.abs(residual) <= ALIGN_DEAD_ZONE_DEGREES) {
+			return false;   // 死区：当作已对上（不写、不发包）
+		}
+		float step = maxStepDegrees > 0.0F ? Mth.clamp(residual, -maxStepDegrees, maxStepDegrees) : 0.0F;
+		if (step == 0.0F) {
+			return false;
+		}
+		double rad = Math.toRadians(step);
+		double cos = Math.cos(rad);
+		double sin = Math.sin(rad);
+		double x = motion.x * cos - motion.z * sin;
+		double z = motion.z * cos + motion.x * sin;
+		entity.setDeltaMovement(x, motion.y, z);
+		entity.hurtMarked = true;
+		return true;
 	}
 
 	private static void forgetPhysics(int id) {
