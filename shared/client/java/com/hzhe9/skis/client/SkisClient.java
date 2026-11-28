@@ -192,8 +192,15 @@ public class SkisClient {
 					&& !ShoulderSurfingCompat.isActive()) {
 				AlpineSkiControl.turnTowardView(player.getId(), player.getYRot(), player.getYRot(), true);
 			}
-			// yaw 必须在 turnTowardView 之后取
+			// yaw 必须在 turnTowardView 之后取（也就是在 turnBody 之后 —— 回正要读本 tick 的 BODY_YAW）
 			yaw = AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true);
+			// 速度方向朝身体前方限幅回正 —— 只对本机玩家跑：位置是**客户端权威**，本机速度才是
+			// 真正用于位移的那个；服务端那份写入要算出误差才发 SetEntityMotion，客户端撞墙
+			// 把方向裁歪时服务端没有误差、不发包，所以这里必须自己再掰一次（同一份实现）。
+			// 非本机玩家的速度由服务端同步，本机不改。顶墙那一 tick 那边自己会跳过。
+			if (player == self) {
+				AlpineSkiControl.alignVelocity(player, keys);
+			}
 		}
 		// 把身体写成锁定的朝向 —— 转视角只转头，不写这一句会被原版拉着跟视角转。
 		// <b>只写本机玩家</b>：远端玩家的 yBodyRot 由服务端同步，客户端每 tick 的写入基本是白做；

@@ -3,6 +3,7 @@ package com.hzhe9.skis;
 import com.hzhe9.skis.util.IdMap;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.phys.Vec3;
@@ -688,60 +689,110 @@ public final class AlpineSkiControl {
 	// ---------------------------------------------------------------- 落地对齐（双板专用）
 
 	/**
-	 * <b>这一 tick 要不要做「贴地对齐」</b>（双板专用，由 {@link SkiGlide} 的双板分支调用）：
+	 * <b>这一 tick 要不要做「贴地对齐」</b>（双板专用，判据<b>只有这一份</b>，两个入口共用）：
+	 * {@link #shouldAlignOnGround(ServerPlayer, Input)}（{@link SkiGlide} 的双板分支）与
+	 * {@link #alignVelocity(Entity, Input)} 自己（两端各跑一遍时用）。
 	 *
 	 * <ol>
+	 *   <li>{@code SkiAir.isStunned(entity.getId())} —— 硬着陆失控时跳闸（那张表两端各一份，
+	 *       {@code isStunned} 内部两张都查，所以这里直接传 id 就够，不必知道是哪一端）；</li>
 	 *   <li>{@link SkiGlide#isNearGroundForSpeed} —— <b>贴地口径与单板统一</b>：{@code onGround()} 为真，
 	 *       或脚底往下 {@link SnowboardControl#NEAR_GROUND_RANGE} 1.0 格内有碰撞方块且 {@code vy ≤ 0}
 	 *       （后者兜坡面 {@code onGround} 抖动那几 tick；{@code vy ≤ 0} 把起跳 / 上升段挡住）。
 	 *       真腾空 / 跳崖时仍不掰方向（空中改速度方向会把人「拽」着走）；</li>
 	 *   <li><b>没按 S</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
 	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；</li>
-	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向。</li>
+	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向；</li>
+	 *   <li><b>没顶着墙</b>：{@code entity.horizontalCollision} 为真 → 不掰 —— <b>顶墙那一 tick 跳过</b>
+	 *       （与单板 {@code SnowboardControl#alignCarveHeading} 同一条理由）：这一 tick 刚掰过去的角度会在
+	 *       同一 tick 的 {@code Entity#move()} 里被逐轴裁剪吃掉，位移一点没变却把「身体前方 vs 实际位移」
+	 *       的夹角白白拉开一次；还会打断 {@code SkiGlide} 的 {@code HIT_TICKS} 连续撞墙计数。</li>
 	 * </ol>
 	 */
-	public static boolean shouldAlignOnGround(ServerPlayer player, Input input) {
-		if (SkiAir.isStunned(player.getId())) {
+	private static boolean canAlignOnGround(Entity entity, Input input) {
+		if (SkiAir.isStunned(entity.getId())) {
 			return false;   // 硬着陆失控：落地对齐也跳闸（不另开写速度的点）
 		}
-		if (!SkiGlide.isNearGroundForSpeed(player)) {
+		if (!SkiGlide.isNearGroundForSpeed(entity)) {
 			return false;
 		}
 		if (input != null && input.backward()) {
 			return false;
 		}
-		Vec3 motion = player.getDeltaMovement();
-		return motion.x * motion.x + motion.z * motion.z > 1.0E-4D;
+		Vec3 motion = entity.getDeltaMovement();
+		if (motion.x * motion.x + motion.z * motion.z <= 1.0E-4D) {
+			return false;
+		}
+		return !entity.horizontalCollision;   // 顶墙 tick 不掰（见本方法 javadoc 第 5 条）
 	}
 
 	/**
-	 * <b>贴地对齐</b>：把水平速度的<b>方向</b>朝身体前方（{@code BODY_YAW}，拿不到锁时用玩家 yaw 兜底）
-	 * 转 {@code min(|残差|, ALIGN_DEGREES_PER_TICK)} 度 —— <b>只改方向、大小一点不动</b>
-	 * （绕 Y 旋转水平分量，{@code y} 原样保留），写回 {@code setDeltaMovement} 并置
-	 * {@code hurtMarked = true}（不置会被客户端的移动预测抹掉）。
+	 * <b>这一 tick 要不要做「贴地对齐」</b>（服务端包装，{@link SkiGlide} 的双板分支在用；判据见
+	 * {@link #canAlignOnGround}）。
 	 *
-	 * <p>残差用 {@link Mth#wrapDegrees(float)} 算（−180…180），所以「已经转过身」时也是走<b>短的那条</b>弧、
+	 * <p>跟 {@link #alignVelocity(Entity, Input)} 内部那道判据<b>一模一样</b>，所以「先问再调」与「直接调」
+	 * 等价：{@code alignVelocity} 自己也会判一遍，调用点重复问一次只是为了让「重读 motion / speed」那一步
+	 * 只在真的要转的时候发生。本方法对外可见的行为不变（只是多了「顶墙 tick 返回 false」这一条新判据）。
+	 */
+	public static boolean shouldAlignOnGround(ServerPlayer player, Input input) {
+		return canAlignOnGround(player, input);
+	}
+
+	/**
+	 * <b>贴地对齐（两端各跑一遍）</b>：把水平速度的<b>方向</b>朝身体前方（{@code BODY_YAW}，拿不到锁时用玩家
+	 * yaw 兜底）转 {@code min(|残差|, ALIGN_DEGREES_PER_TICK)} 度 —— <b>只改方向、大小一点不动</b>
+	 * （绕 Y 旋转水平分量，{@code y} 原样保留），写回 {@code setDeltaMovement} 并置
+	 * {@code hurtMarked = true}（服务端不置会被客户端的移动预测抹掉；客户端不置则服务端那边不知道速度变了）。
+	 *
+	 * <p><b>端由 {@code entity.level().isClientSide()} 决定</b>：{@code BODY_YAW} 读<b>本端</b>那张表
+	 * （{@link #BODY_YAW_CLIENT} / {@link #BODY_YAW_SERVER}，{@code clientSide} 参数就是这个布尔）。
+	 * 残差用 {@link Mth#wrapDegrees(float)} 算（−180…180），所以「已经转过身」时也是走<b>短的那条</b>弧、
 	 * 不会绕远路；每 tick 最多转 {@link #ALIGN_DEGREES_PER_TICK} 9.0° ≈ 180°/s。
 	 * 方向角与 {@code BODY_YAW} 同一套参数化：{@code 方向角 = atan2(−x, z)}，yaw 增大 ＝ 向右转
 	 * （与 {@code SnowboardControl#rotateVelocity} 的旋转公式一致）。
 	 *
-	 * <p>判定在 {@link #shouldAlignOnGround}；本方法只做旋转，不判条件、也不动动量。
+	 * <p><b>服务端与客户端各跑一遍</b>（{@link SkiGlide} 的双板分支 + {@code client/SkisClient} 的
+	 * {@code END_CLIENT_TICK}，客户端只对<b>本机玩家</b>跑；与单板 {@code SnowboardControl#alignCarveHeading}
+	 * 同一做法）：26.2 里玩家位置是<b>客户端权威</b>（{@code Player#isClientAuthoritative()}），真正决定位移的是
+	 * 客户端自己的速度；服务端的速度写入要靠 {@code hurtMarked} → {@code ClientboundSetEntityMotionPacket}
+	 * 才传得下去，而这个包只在服务端算出误差 &gt; 死区时才发 —— 客户端撞墙把方向裁歪后服务端那边没有误差、
+	 * 不发包，歪方向就永远没人掰。所以这条规则必须两端各跑一次，只靠服务端发包在无误差时不会触发。
+	 * 两端只读<b>各自</b>那张 {@code BODY_YAW}（各端每 tick 各写自己的），所以不会互相读错、也不会互相抵消：
+	 * 每端每实体每 tick 只跑这一次。
+	 *
+	 * <p><b>顶墙那一 tick 不掰</b>（{@code horizontalCollision} 为真就返回）：{@code Entity#move} 对碰撞方向做
+	 * <b>逐轴裁剪</b> —— 这一 tick 刚掰过去的那点转角会在同一 tick 的 {@code move()} 里被整个削掉，位移一点
+	 * 没变却把「身体前方 vs 实际位移」的夹角白白拉开一次；还会打断 {@code SkiGlide} 的 {@code HIT_TICKS}
+	 * 连续撞墙计数。离开墙那一 tick 再按正常步长收。
+	 *
+	 * <p><b>这只是一道「方向回正」，不是单板 carve 那套</b>：不改速度大小、不加任何补速、也不含
+	 * {@code CARVE_HIT_BOOST_MAX} / {@code guardCarveSpeed} 那种撞墙补速（那是 carve 专属 —— 双板没有
+	 * carve 锚，撞墙掉的速度由 {@code SkiGlide} 的动量托底自己收，本次不移植）。判定见 {@link #canAlignOnGround}。
 	 */
-	public static void alignVelocity(ServerPlayer player) {
-		Vec3 motion = player.getDeltaMovement();
-		double speedSqr = motion.x * motion.x + motion.z * motion.z;
-		if (speedSqr <= 1.0E-4D) {
-			return;   // 没速度可掰
+	public static void alignVelocity(Entity entity, Input input) {
+		if (!canAlignOnGround(entity, input)) {
+			return;
 		}
+		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
+		Vec3 motion = entity.getDeltaMovement();
 		double current = Math.toDegrees(Math.atan2(-motion.x, motion.z));
-		float yaw = bodyYaw(player.getId(), player.getYRot(), false);   // 只在服务端跑 -> 服务端那张表
+		float yaw = bodyYaw(entity.getId(), entity.getYRot(), clientSide);   // 每端读自己那张表
 		float residual = Mth.wrapDegrees((float) (yaw - current));
 		double step = Mth.clamp(residual, -ALIGN_DEGREES_PER_TICK, ALIGN_DEGREES_PER_TICK);
 		double rad = Math.toRadians(step);
 		double cos = Math.cos(rad);
 		double sin = Math.sin(rad);
-		player.setDeltaMovement(motion.x * cos - motion.z * sin, motion.y, motion.z * cos + motion.x * sin);
-		player.hurtMarked = true;
+		entity.setDeltaMovement(motion.x * cos - motion.z * sin, motion.y, motion.z * cos + motion.x * sin);
+		entity.hurtMarked = true;
+	}
+
+	/**
+	 * <b>贴地对齐（服务端薄包装）</b>：{@link SkiGlide} 的双板分支用它（{@code input} 传
+	 * {@code player.getLastClientInput()}），实际实现是 {@link #alignVelocity(Entity, Input)} ——
+	 * 判据、限幅步长、{@code hurtMarked} 全在同一份里，这里只是把 {@code ServerPlayer} 与它的输入接上。
+	 */
+	public static void alignVelocity(ServerPlayer player) {
+		alignVelocity(player, player.getLastClientInput());
 	}
 
 	// ---------------------------------------------------------------- 转向时的速度方向（双板专用）
