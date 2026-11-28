@@ -772,7 +772,8 @@ public final class SkiGlide {
 	 *   <li>其余 → <b>不能</b>。</li>
 	 * </ol>
 	 *
-	 * <p>第 2 条的 1.0 格容差兜的是<b>坡面 {@code onGround} 抖动</b>（滑下坡时实体 tick 先位移再落地，
+	 * <p>第 2 条的 {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）容差兜的是<b>坡面 {@code onGround} 抖动</b>
+	 * （滑下坡时实体 tick 先位移再落地，
 	 * 斜面上下坠那一 tick 就没踩着方块）；{@code vy ≤ 0} 把起跳 / 上升段挡在外面 —— 两板同一口径。
 	 */
 	public static boolean isNearGroundForSpeed(Entity entity) {

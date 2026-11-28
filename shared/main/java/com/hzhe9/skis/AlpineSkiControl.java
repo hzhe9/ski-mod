@@ -697,7 +697,7 @@ public final class AlpineSkiControl {
 	 *   <li>{@code SkiAir.isStunned(entity.getId())} —— 硬着陆失控时跳闸（那张表两端各一份，
 	 *       {@code isStunned} 内部两张都查，所以这里直接传 id 就够，不必知道是哪一端）；</li>
 	 *   <li>{@link SkiGlide#isNearGroundForSpeed} —— <b>贴地口径与单板统一</b>：{@code onGround()} 为真，
-	 *       或脚底往下 {@link SnowboardControl#NEAR_GROUND_RANGE} 1.0 格内有碰撞方块且 {@code vy ≤ 0}
+	 *       或脚底往下 {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）内有碰撞方块且 {@code vy ≤ 0}
 	 *       （后者兜坡面 {@code onGround} 抖动那几 tick；{@code vy ≤ 0} 把起跳 / 上升段挡住）。
 	 *       真腾空 / 跳崖时仍不掰方向（空中改速度方向会把人「拽」着走）；</li>
 	 *   <li><b>没按 S</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），

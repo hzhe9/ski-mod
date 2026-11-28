@@ -25,8 +25,9 @@ import net.minecraft.world.phys.Vec3;
  *       {@link #TURN_MAX_DEGREES_PER_TICK} <b>16.0°/tick</b>（下限 {@link #TURN_MIN_DEGREES_PER_TICK} 3.0）；
  *       没按 A / D 但已经在滑时，光前 / 后倾也会转（后倾＝后刃，方向相反），摆动上限
  *       {@link #VEER_MAX_DEGREES} 6.4°/tick。W / S 只转向、<b>不加力</b>。</li>
- *   <li><b>速度方向自动回正</b>：只要处于<b>可改速度方向</b>的状态（贴地，或脚底 1.0 格内有方块且
- *       {@code vy ≤ 0} —— 见 {@link #isSpeedAlignable}），水平速度方向每 tick 朝<b>板轴</b>
+ *   <li><b>速度方向自动回正</b>：只要处于<b>可改速度方向</b>的状态（贴地，或脚底往下
+ *       {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有方块且 {@code vy ≤ 0} —— 见 {@link #isSpeedAlignable}），
+ *       水平速度方向每 tick 朝<b>板轴</b>
  *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0°/tick, |本 tick 身体转角|)} 掰，
  *       硬上限 45°，见 {@link #alignCarveHeading} —— 不需要在 carve 里，也没有「入弯基准」这种状态。
  *       起跳上升段 / 真腾空 / 长距离坠落速度方向一点不动（身体 / 模型照转），落地后才开始追 ——
@@ -296,20 +297,23 @@ public final class SnowboardControl {
 	 * <p><b>空中站姿与它无关</b>：姿势那边<b>只看「这一趟是不是跳的」</b>（{@code SkiAir.airPoseBlend} 读
 	 * {@code AirState#jumpedThisAir}，0 / 1 两值，非跳跃的腾空保持地面姿势）—— 曾经有过一个
 	 * {@code AIR_POSE_NEAR_GROUND_RANGE} 2.0 格的距离旋钮，已随「只留跳跃一条路」整条删除。
-	 * 本值（1.0 格）<b>只服务手感</b>（速度回正的宽容），改它不会改姿势。
+	 * 本值（现 1.5 格）<b>只服务手感</b>（速度回正的宽容），改它不会改姿势。
 	 *
 	 * <p><b>为什么要它</b>：滑下坡时 {@code onGround()} 会每几 tick 抖成 false（实体 tick 里先位移再落地，
 	 * 斜面上下坠那一 tick 就没踩着方块）。只认 {@code onGround} 的话回正跟着断续 —— 坡上方向一顿一顿，
 	 * 像每隔几 tick 松一次手。这层宽容兜的就是抖动那几 tick，
 	 * <b>不是</b>用来在空中转速度的（那边还有 {@code vy ≤ 0} 把上升段挡住）。
 	 *
-	 * <p><b>为什么是 1.0 而不是 1.5</b>：满速起跳（力度 0.470）的离地高度逐 tick 是
-	 * <b>0.47 / 0.83 / 1.11 / 1.31 / 1.45 / 1.50</b>（顶点）—— 1.5 格把整段上升都盖住，1.0 格只盖住前
-	 * 两 tick，窗口小一半多。改速度方向那边真正把上升段挡在外面的其实是 {@code vy ≤ 0}（前两 tick 靠它，
-	 * 第三 tick 起靠距离），1.0 只是让这段窗口尽可能短；反过来也不能更小 —— 坡面抖动的实测距离常在
-	 * 0.5–0.7 格，收到 0.5 就会漏掉一部分抖动 tick，回正又开始断续、姿态又开始抽。
+	 * <p><b>为什么取 1.5 格</b>：要的是「离地一格半以内、且在下落（{@code vy ≤ 0}）」这一段的手感连续 ——
+	 * 坡面 {@code onGround} 抖动、小坡腾空、落地下压都算贴地，回正 / carve 转速度因此不会隔几 tick 断一次、
+	 * 坡上方向不再一顿一顿。{@code vy ≤ 0} 这一刀把起跳上升段（含满速起跳的整段上升）挡在外面，所以
+	 * 真正「在空中改方向」的窗口只有下落那几 tick。也不能更小：坡面抖动的实测距离常在 0.5–0.7 格，
+	 * 收得太紧就会漏掉一部分抖动 tick，回正又开始断续、姿态又开始抽。
+	 *
+	 * <p><b>已知取舍（副作用）</b>：满速跳跃的<b>下落段</b>（离地 ≤ 1.5 格的那几 tick）速度方向也会被掰，
+	 * 落地前的轨迹会略微被拉向身体朝向。这是明知的取舍，换来的是贴地手感连续。
 	 */
-	public static final double NEAR_GROUND_RANGE = 1.0D;
+	public static final double NEAR_GROUND_RANGE = 1.5D;
 	// 注意：W / S <b>只转向、不加力</b> —— W / S 改的是速度的方向，不往速度向量上加量。
 	// 所以这里没有 carve 推力常量 —— 滑行的速度快慢只由下落加速与地面推进决定，前后倾只改方向。
 	/**
@@ -1036,7 +1040,7 @@ public final class SnowboardControl {
 	 * <p>判据（按顺序）：
 	 * <ol>
 	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
-	 *   <li>否则：{@link SkiGlide#groundDistance}(entity, {@link #NEAR_GROUND_RANGE} 1.0) ≤ 1.0
+	 *   <li>否则：{@link SkiGlide#groundDistance}(entity, {@link #NEAR_GROUND_RANGE}) ≤ 该值（现 1.5 格）
 	 *       <b>且</b> {@code entity.getDeltaMovement().y ≤ 0}（下落或平飞）→ <b>能</b>；</li>
 	 *   <li>其余 → <b>不能</b>。</li>
 	 * </ol>
@@ -1049,9 +1053,9 @@ public final class SnowboardControl {
 	 * <ul>
 	 *   <li><b>起跳上升段 / 抛物线上升段</b>：{@code vy > 0} → 第 2 条直接不成立（哪怕离地只有半格）。
 	 *       这两段改速度方向会让空中轨迹变成弧线、落点被拽偏；</li>
-	 *   <li><b>跳下悬崖 / 长距离坠落</b>：下方 1.0 格内没有碰撞方块（{@link SkiGlide#groundDistance} 返回
-	 *       {@code Double.MAX_VALUE}）→ 不成立；</li>
-	 *   <li><b>抛物线落地前一 tick</b>：距离已在 1.0 格内且 {@code vy ≤ 0} → 成立 —— 这是<b>故意的</b>：
+	 *   <li><b>跳下悬崖 / 长距离坠落</b>：下方 {@link #NEAR_GROUND_RANGE} 范围内没有碰撞方块
+	 *       （{@link SkiGlide#groundDistance} 返回 {@code Double.MAX_VALUE}）→ 不成立；</li>
+	 *   <li><b>抛物线落地前一 tick</b>：距离已在 {@link #NEAR_GROUND_RANGE} 内且 {@code vy ≤ 0} → 成立 —— 这是<b>故意的</b>：
 	 *       落地前一 tick 已经在往雪面下落，此时回正与「落地那一 tick 就回正」在视觉上没有区别，
 	 *       却避免了落地瞬间方向猛地一顿。</li>
 	 * </ul>
@@ -1076,7 +1080,7 @@ public final class SnowboardControl {
 	 *   <li>不在失控里（{@link SkiAir#isStunned}）—— 摔了就不掰，让惯性自己滑停；</li>
 	 *   <li>水平速度 &gt; 1e-4（没有方向可掰）；</li>
 	 *   <li><b>可改速度方向</b>：{@link #isSpeedAlignable} —— {@code onGround()} 为真，<b>或</b>脚底往下
-	 *       {@link #NEAR_GROUND_RANGE} 1.0 格内有碰撞方块且 {@code vy ≤ 0}。前一种＝正常贴地；后一种兜的是
+	 *       {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有碰撞方块且 {@code vy ≤ 0}。前一种＝正常贴地；后一种兜的是
 	 *       滑下坡时 {@code onGround} 每几 tick 抖成 false（不兜就会断续、坡上方向一顿一顿）。起跳上升段 /
 	 *       真腾空 / 长距离坠落三种都不满足（详见那个方法），速度方向由惯性保持 —— 身体 / 模型照转
 	 *       （{@link #applyCarve} 只转 {@code BODY_YAW}），滑行路线一点都不弯；</li>
@@ -1172,7 +1176,7 @@ public final class SnowboardControl {
 	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 转角|)} 追赶。
 	 *
 	 * <p><b>「能不能转速度」与回正共用同一个判据 {@link #isSpeedAlignable}</b>（不在这里另写一份
-	 * {@code onGround()}）：贴地，或脚底 {@link #NEAR_GROUND_RANGE} 1.0 格内有方块且 {@code vy ≤ 0}。
+	 * {@code onGround()}）：贴地，或脚底 {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有方块且 {@code vy ≤ 0}。
 	 * 只认 {@code onGround()} 的话，滑下坡时它每几 tick 抖成 false，carve 的身体转角就会隔几 tick
 	 * 没同步到速度上 —— 速度方向被回正拉着走一小步、又被身体甩开，坡上转起来一顿一顿。
 	 *
