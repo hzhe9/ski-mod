@@ -18,7 +18,10 @@
 		"CameraViewSmoothingMixin",
 		"SkiHeadLimitMixin",
 		"LocalPlayerJumpMixin",
-		"LocalPlayerBoardInputMixin"
+		"LocalPlayerBoardInputMixin",
+		"MotionTraceConnectionMixin",
+		"MotionTracePlayerMixin",
+		"MotionTraceClientPacketMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
