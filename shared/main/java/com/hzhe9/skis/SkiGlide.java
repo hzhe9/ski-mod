@@ -529,12 +529,19 @@ public final class SkiGlide {
 		if (speed >= momentum) {
 			return;   // 玩家自己滑得更快，不插手
 		}
-		Vec3 direction = steerDirection(player);   // 托速度时也允许用 WASD 转向，不然会像被锁住一样
+		if (Math.abs(momentum - speed) <= 1.0E-4D) {
+			return;   // 托底量与当前速度只差一个容差内的小量：不写 setDeltaMovement、不置 hurtMarked，
+			          // 免得为一丁点大小变化多发一份整份速度包
+		}
+		// 托底只管**大小**，不管方向：方向取玩家当前的水平速度方向，不拿 steerDirection 当首选。
+		// 原因：双端各跑一遍 tick 时，服务端这份写速度会整包覆盖客户端 aiStep HEAD 刚回正的方向，
+		// 平地落地后方向就被冻住；转向本来就由 GlideSteering.steer 单独负责，这里沿原方向把速度补长即可。
+		// 只有水平速度几乎为 0（没法定向）时才退回 steerDirection；两者都拿不到就与改前一样直接放弃。
+		Vec3 direction = motion.horizontalDistanceSqr() > 1.0E-6D
+				? new Vec3(motion.x, 0.0D, motion.z).normalize()
+				: steerDirection(player);
 		if (direction == null) {
-			if (motion.horizontalDistanceSqr() <= 1.0E-6D) {
-				return;
-			}
-			direction = new Vec3(motion.x, 0.0D, motion.z).normalize();   // 没输入就沿原方向托
+			return;
 		}
 		player.setDeltaMovement(direction.x * momentum, motion.y, direction.z * momentum);
 		player.hurtMarked = true;
@@ -581,25 +588,26 @@ public final class SkiGlide {
 		// （以前的写法把 S 也当成「想往后走」，于是高速按 S 只会把速度方向拨反，一点没减下来。）
 		boolean braking = keys != null && keys.backward() && AlpineSkiControl.isMovingForward(player);
 		if (braking) {
-			// 刹车：动量与当前速度一起按 BRAKE_DECAY 衰减，方向**不翻**
-			momentum = Math.max(momentum, speed) * AlpineSkiControl.brakeDecay();
+			// 刹车：方向**不翻**（只按比例缩），y 分量不动
+			double braked = speed * AlpineSkiControl.brakeDecay();
 			Vec3 horizontal = new Vec3(motion.x, 0.0D, motion.z);
 			if (horizontal.lengthSqr() > 1.0E-6D) {
-				double keep = momentum / horizontal.length();
+				double keep = braked / horizontal.length();
 				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
 				player.hurtMarked = true;
 			}
-			MOMENTUM.put(id, momentum);
+			// 动量跟着速度一起掉（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
+			// 否则刹到近 0 后 isMovingForward 变假、刹车分支退出，applyMomentum 的托底又会按旧动量把速度写回来
+			// （卡在原地、松手就走）。
+			if (braked < MOMENTUM_MIN) {
+				MOMENTUM.remove(id);
+			} else {
+				MOMENTUM.put(id, braked);
+			}
 			return null;   // 刹车这一 tick 不走下面「朝视角方向重写速度」那套（否则就又拨方向了）
 		}
-		// ——— 落地对齐（只在双板分支）：A / D 转完身落地，速度方向要快速朝身体前方掰 ———
-		// 以前方向只在 speed < momentum 时经 GlideSteering.steer（STEER_RATE 0.2 的 lerp）慢慢摆，
-		// 玩家自己的速度不掉就直接 return，方向永远不跟 →「转完身落地不跟手」。
-		// 现在贴地（且没按 S、还有速度）就先掰一步方向，判定与执行都在 AlpineSkiControl。
-		if (AlpineSkiControl.shouldAlignOnGround(player, keys)) {
-			AlpineSkiControl.alignVelocity(player);
-			// 对齐只改方向、不改水平速度大小，但下面用的是 motion / speed —— 重读，别拿陈旧值往下走
-		}
+		// ——— 贴地对齐不在这里：它挪到 tickPlayer 末尾（整 tick 最后一个写速度的位置），
+		// 这样下面 momentum 托底 / steer 写的方向不会把刚掰过去的角度又覆盖掉。
 		// 没按 S（或已停下 / 在倒滑）时才走常规托底：动量原样托住速度。
 		return AlpineSkiControl.momentumDecay();
 	}

@@ -16,7 +16,8 @@
 		"CameraFlipMixin",
 		"CameraViewSmoothingMixin",
 		"SkiHeadLimitMixin",
-		"LocalPlayerJumpMixin"
+		"LocalPlayerJumpMixin",
+		"AlpineMotionPacketMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
