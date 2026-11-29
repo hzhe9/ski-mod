@@ -19,7 +19,7 @@ import com.hzhe9.skis.platform.SkiPlatforms;
  *       （`client/SkisClient` 只在开的时候才调 {@code SkiViewSmoothing#noteBodyInputTurn}；
  *       第三人称不限位、第一人称 ±120° 的限位逻辑与它无关，照旧生效）</td></tr>
  *   <tr><td>{@code flipReward}</td><td>{@code true}</td><td>空翻净落是否给奖励（倍率 1.3、2 秒褪掉）</td></tr>
- *   <tr><td>{@code flipPenalty}</td><td>{@code true}</td><td>空翻摔倒是否降速 / 扣血 / 进失控</td></tr>
+ *   <tr><td>{@code flipPenalty}</td><td>{@code true}</td><td>空翻摔倒是否降速 / 扣血（<b>不再进失控</b>）</td></tr>
  * </table>
  *
  * <p><b>读写口径</b>：文件不存在 ＝ 首次启动，<b>顺手写出默认文件</b>；读 / 解析失败（坏 JSON、乱码、没权限）
@@ -76,7 +76,7 @@ public final class SkisConfig {
 		return values().flipReward();
 	}
 
-	/** 空翻摔倒是否降速 / 扣血 / 进失控（默认开）。 */
+	/** 空翻摔倒是否降速 / 扣血（默认开；<b>摔倒不再进失控</b>）。 */
 	public static boolean flipPenalty() {
 		return values().flipPenalty();
 	}

@@ -71,7 +71,10 @@ public final class AirTuningSpec {
 	private final double flipLandingToleranceDegrees;
 	/** 摔倒时水平速度保留的比例。 */
 	private final double crashSpeedMultiplier;
-	/** 摔倒后失控多少 tick：转向 / 压刃 / carve / 追视角全部跳过，且禁止起跳。 */
+	/**
+	 * 两次空翻落地结算的<b>最小间隔</b>（tick）。<b>原为「摔倒后的失控时长」；失控已从摔倒惩罚里去掉</b>
+	 * （惩罚只剩降速 ＋ 扣血），本值现在只被 {@code SkiFlip} 的频率门消费。
+	 */
 	private final int crashStunTicks;
 	/**
 	 * 摔倒扣血的上限（{@code 0} ＝ 关闭）。{@code > 0} 时服务端按「与直立偏差 / 180 × 它」扣血，

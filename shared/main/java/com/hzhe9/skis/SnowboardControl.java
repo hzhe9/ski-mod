@@ -28,7 +28,7 @@ import net.minecraft.world.phys.Vec3;
  *   <li><b>速度方向自动回正</b>：只要处于<b>可改速度方向</b>的状态（贴地，或脚底往下
  *       {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有方块且 {@code vy ≤ 0} —— 见 {@link #isSpeedAlignable}），
  *       水平速度方向每 tick 朝<b>板轴</b>
- *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0°/tick, |本 tick 身体转角|)} 掰，
+ *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0°/tick, |本 tick 身体转角|)} 掰，
  *       硬上限 45°，见 {@link #alignCarveHeading} —— 不需要在 carve 里，也没有「入弯基准」这种状态。
  *       起跳上升段 / 真腾空 / 长距离坠落速度方向一点不动（身体 / 模型照转），落地后才开始追 ——
  *       与双板同一条口径（基准步长各用各的常量，单板这边是 {@link #ALIGN_BASE_DEGREES_PER_TICK}）。</li>
@@ -258,7 +258,7 @@ public final class SnowboardControl {
 	 *
 	 * <p>它是「2 倍档 24.0」与「同步前 12.0」之间的回调值（<b>16.0 ＝ 12.0 × 4/3</b>，与半径同比例）。
 	 * <p><b>它不是回正步长的来源</b>：{@link #alignCarveHeading} 的步长是
-	 * {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}（见那个方法），
+	 * {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}（见那个方法），
 	 * 所以「速度追不上身体」那条老问题由构造保证 —— 身体转角上限就是本常量，步长自动跟到 16.0，
 	 * 仍远小于 {@link #ALIGN_MAX_STEP_DEGREES} 45.0。
 	 */
@@ -267,16 +267,16 @@ public final class SnowboardControl {
 	 * <b>落地回正的基准步长</b>（度/tick）：{@link #alignCarveHeading} 实际步长的下限 —— 直行 / 没在 carve 时
 	 * 步长就是它，身体转过更快时由「速度不能落后于身体」抬到 {@link #TURN_MAX_DEGREES_PER_TICK}。
 	 *
-	 * <p><b>9.0°/tick ≈ 180°/s</b>。这是<b>单板自己的</b>量，不与双板共用：双板的贴地对齐另有
+	 * <p><b>5.0°/tick</b>（90°/s；180° 需 36 tick ＝ 1.8 s）。这是<b>单板自己的</b>量，不与双板共用：双板的贴地对齐另有
 	 * {@code AlpineSkiControl#ALIGN_DEGREES_PER_TICK}，两块板各调各的，改一边不影响另一边。
 	 */
-	private static final double ALIGN_BASE_DEGREES_PER_TICK = 9.0D;
+	private static final double ALIGN_BASE_DEGREES_PER_TICK = 5.0D;
 	/**
 	 * <b>落地回正的单步硬上限</b>（度）：{@link #alignCarveHeading} 每 tick 最多把速度方向朝<b>板轴</b>掰多少度。
 	 *
-	 * <p><b>实际步长不是这个值</b>，而是 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}
+	 * <p><b>实际步长不是这个值</b>，而是 {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}
 	 * —— 单板自己的基准速度（9°/tick），再让「速度不能落后于身体」这条硬性条件兜底（见
-	 * {@link #alignCarveHeading} 的 javadoc，那里写着为什么不能写死 9.0）。本常量只兜一个
+	 * {@link #alignCarveHeading} 的 javadoc，那里写着为什么不能写死 5.0）。本常量只兜一个
 	 * <b>单次不越过半圈</b>的上限：45° &lt; 90°，所以一次旋转永远走短弧、不会绕远路。
 	 *
 	 * <p>正常滑行碰不到它 —— 身体转角上限 {@link #TURN_MAX_DEGREES_PER_TICK} 24.0 &lt; 45（旧版那条
@@ -392,7 +392,10 @@ public final class SnowboardControl {
 	private static final double FLIP_LANDING_TOLERANCE_DEGREES = 45.0D;
 	/** <b>单板</b>：摔倒时水平速度保留的比例（<b>0.5</b> ＝ 掉一半）；丢掉的那一半由 {@code SkiGlide} 的落地调整负账本在 2 秒内线性补回（{@code LANDING_ADJUST_TICKS} 40 tick）。 */
 	private static final double CRASH_SPEED_MULTIPLIER = 0.5D;
-	/** <b>单板</b>：摔倒后失控多少 tick（20 tick ＝ 1 s）：转向 / 压刃 / carve / 追视角全部跳过。 */
+	/**
+	 * <b>单板</b>：两次空翻落地结算的<b>最小间隔</b>（20 tick ＝ 1 s）。<b>摔倒不再进失控</b> —— 失控时长这一用途
+	 * 已从摔倒惩罚里去掉，现只由 {@link SkiFlip} 的频率门消费（同一个 id 两次结算至少隔这么久）。
+	 */
 	private static final int CRASH_STUN_TICKS = 20;
 	/** <b>单板</b>：摔倒扣血的上限（4.0 ＝ 偏差 180° 扣 2 颗心、90° 扣 1 颗心）；为什么用 {@code generic()} 而不是 {@code fall()} 见 {@link AirTuningSpec}。 */
 	private static final double CRASH_DAMAGE_MAX = 4.0D;
@@ -1119,19 +1122,19 @@ public final class SnowboardControl {
 	 * <p>为什么每 tick 都要这一道：同一 tick 里还有别的写者（回落加速沿当前方向加长、动量托底、
 	 * 碰撞裁剪）会把方向拽偏，这一道是最后一个写速度的地方，收的就是这些残留。
 	 *
-	 * <p><b>每 tick 的步长 ＝ {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}，
-	 * 再夹到 {@link #ALIGN_MAX_STEP_DEGREES} 45°</b> —— 9.0 是<b>单板自己的</b>基准步长
+	 * <p><b>每 tick 的步长 ＝ {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}，
+	 * 再夹到 {@link #ALIGN_MAX_STEP_DEGREES} 45°</b> —— 5.0 是<b>单板自己的</b>基准步长
 	 * （{@link #ALIGN_BASE_DEGREES_PER_TICK}，与双板的 {@code AlpineSkiControl#ALIGN_DEGREES_PER_TICK}
 	 * 完全解耦，两块板各调各的），目标量是<b>板轴</b>（左 / 右，由 {@link #boardSide} 定），
 	 * 不是身体前后。
 	 *
-	 * <p><b>为什么不能写死 9.0（为什么是 max 而不是常量）</b>：单板的身体每 tick 最多转
+	 * <p><b>为什么不能写死 5.0（为什么是 max 而不是常量）</b>：单板的身体每 tick 最多转
 	 * {@link #TURN_MAX_DEGREES_PER_TICK} 16.0°（carve 按固定转弯半径算，满速就顶到 16.0），而 carve 贴地时
 	 * <b>同一份速度</b>已经被按身体转角转过一次（{@link #applyCarve}）；回正再把它朝板轴追一步。若步长恒为
-	 * 9.0 &lt; 16.0，每 tick 都留下 16.0 − 9.0 的残量、越累越多，速度方向会<b>永久</b>落在身体后面
+	 * 5.0 &lt; 16.0，每 tick 都留下 16.0 − 5.0 的残量、越累越多，速度方向会<b>永久</b>落在身体后面
 	 * （旧版是靠「回正上限 12.5 必须严格大于 12.0」这种两个常量的大小关系来堵）。取
-	 * {@code max(9.0, |本 tick 身体转角|)} 之后，速度每 tick 至少追上身体转过的量，残量不累积 ——
-	 * 不变量由构造保证。直行 / 没在 carve 时本 tick 转角是 0，步长就退回 9.0
+	 * {@code max(5.0, |本 tick 身体转角|)} 之后，速度每 tick 至少追上身体转过的量，残量不累积 ——
+	 * 不变量由构造保证。直行 / 没在 carve 时本 tick 转角是 0，步长就退回 5.0
 	 * （{@link #ALIGN_BASE_DEGREES_PER_TICK}）。
 	 *
 	 * <p><b>为什么上限是 45°</b>：残差最多 180°，单步必须 &lt; 90° 才能保证走短弧；45° 同时远大于实际可能的
@@ -1159,7 +1162,7 @@ public final class SnowboardControl {
 
 		Vec3 axis = sideLocked(entityId, entity.getYRot(), boardSide(entity, keys), clientSide);
 		float targetDeg = (float) Math.toDegrees(Math.atan2(axis.z, axis.x));   // 板轴方向角（atan2(z, x) 口径）
-		// 步长：单板自己的基准 9.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 9.0，见本方法 javadoc），
+		// 步长：单板自己的基准 5.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 5.0，见本方法 javadoc），
 		// 最后夹到单次不越过半圈的硬上限（45°）。本 tick 身体转角由 applyCarve 写进 TURN_STEP_* 表。
 		float bodyTurn = Math.abs(table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).getOrDefault(entityId, 0.0F));
 		float maxStep = Math.min(ALIGN_MAX_STEP_DEGREES,
@@ -1176,7 +1179,7 @@ public final class SnowboardControl {
 	 * <p><b>真腾空时身体 / 模型照转、速度方向一点不动</b>：从高处落下时照样能转板（视角 / 身体都跟手），
 	 * 但这一 tick 的 {@code delta} <b>只写进 {@code BODY_YAW}，不旋转速度</b> —— 空中改速度方向会把人
 	 * 「拽」着走（落点跟着偏），这条口径与双板完全一致（{@code AlpineSkiControl} 空中只转身体 / 视角）。
-	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 转角|)} 追赶。
+	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 转角|)} 追赶。
 	 *
 	 * <p><b>「能不能转速度」与回正共用同一个判据 {@link #isSpeedAlignable}</b>（不在这里另写一份
 	 * {@code onGround()}）：贴地，或脚底 {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有方块且 {@code vy ≤ 0}。

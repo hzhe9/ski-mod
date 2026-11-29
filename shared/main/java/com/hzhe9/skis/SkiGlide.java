@@ -260,7 +260,7 @@ public final class SkiGlide {
 			SnowboardControl.alignCarveHeading(player, player.getLastClientInput());
 		} else {
 			// 双板：整 tick 最后一个写速度的点 —— 速度方向每 tick 朝**身体轴线近侧**限幅回正，
-			// 步长 max(基准 7.0°, |本 tick 身体转角|) 再夹 45°（贴地且没按 S 时才跑；空中 / 顶墙一律不动）。
+			// 步长 max(基准 5.0°, |本 tick 身体转角|) 再夹 45°（贴地且没按 S 时才跑；空中 / 顶墙一律不动）。
 			// 与单板 alignCarveHeading 同一构造，不再有「转向期间由入弯方向推导」那一套 ——
 			// 落地 / 转向 / 撞墙共用一个速率，不会出现坡上与平地落地手感不一致。
 			if (AlpineSkiControl.shouldAlignOnGround(player, player.getLastClientInput())) {
@@ -578,7 +578,7 @@ public final class SkiGlide {
 	 * <p><b>压到「摔倒后的速度」而不是 0</b>：清零会让地心引力 / 小坡 / 玩家的按键都推不动
 	 * （动量归零后 {@code applyMomentum} 不托底，雪面摩擦每 tick 还吃掉一大截）；也不是保留 1.0。
 	 * 摔倒当 tick 速度是真的降到 50%，之后由<b>负账本</b>在 2 秒内沿直线补回摔倒前的速度
-	 * （这段同时还在失控里，失控仍是 20 tick）。
+	 * （这一段<b>不是</b>失控：摔倒已不再置失控）。
 	 *
 	 * <p>同时清 {@link #LANDING_ADJUST} / {@link #LANDING_ADJUST_STEP}：上一笔正账本是「翻好了」的奖励，
 	 * 摔倒后不该继续生效（否则刚摔完还带着几秒的额外速度，且 {@code clampToMaxSpeed} 的上限也被放开）。
@@ -1074,8 +1074,8 @@ public final class SkiGlide {
 	 *
 	 * <p><b>它只做数学，不管「该不该掰」</b>：贴地 / {@code vy} / 按 S / 失控 / 顶墙这些判据留在各自板那边
 	 * （单板 {@code SnowboardControl#alignCarveHeading}，双板 {@code AlpineSkiControl#canAlignOnGround}），
-	 * 目标角与步长也各算各的 —— 单板的目标是<b>板轴</b>、步长 {@code min(45, max(9.0, |本 tick 身体转角|))}；
-	 * 双板的目标是<b>身体前方</b>、步长固定 9.0。这里只保证三件事逐位一致：旋转公式、死区、写回方式。
+	 * 目标角与步长也各算各的 —— 单板的目标是<b>板轴</b>、步长 {@code min(45, max(5.0, |本 tick 身体转角|))}；
+	 * 双板的目标是<b>身体轴线取近侧</b>、步长 {@code min(45, max(5.0, |本 tick 身体转角|))}。这里只保证三件事逐位一致：旋转公式、死区、写回方式。
 	 *
 	 * <p><b>死区</b>（{@link #ALIGN_DEAD_ZONE_DEGREES} 0.05°）：角差在死区内就当已经对上 ——
 	 * 不写、不发包（既防抖，也防每 tick 多发一份同步包）。<b>两块板共用这一个死区</b>：双板以前没有死区，
@@ -1086,7 +1086,7 @@ public final class SkiGlide {
 	 * 旋转本身两边公式相同（yaw 增大 ＝ 向右转 ＝ {@code x·cos − z·sin / z·cos + x·sin}）。
 	 *
 	 * @param targetDegrees 目标方向角（度，{@code atan2(z, x)} 口径）
-	 * @param maxStepDegrees 本 tick 最多转多少度（正数；调用方的上限，如单板 45° / 双板 9.0°）
+	 * @param maxStepDegrees 本 tick 最多转多少度（正数；调用方的上限，两块板都是 45°）
 	 * @return 这一 tick 有没有真的改过速度（死区 / 没速度 / 步长为 0 时为 {@code false}）
 	 */
 	public static boolean rotateHorizontalToward(Entity entity, float targetDegrees, float maxStepDegrees) {
