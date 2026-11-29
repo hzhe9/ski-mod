@@ -7,8 +7,7 @@
 		"EntityStartRidingMixin",
 		"PlayerGlideMixin",
 		"LivingEntityClimbMixin",
-		"EntitySwimMixin",
-		"MotionTraceServerEntityMixin"
+		"EntitySwimMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

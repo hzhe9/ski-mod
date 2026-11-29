@@ -19,9 +19,6 @@
 		"SkiHeadLimitMixin",
 		"LocalPlayerJumpMixin",
 		"LocalPlayerBoardInputMixin",
-		"MotionTraceConnectionMixin",
-		"MotionTracePlayerMixin",
-		"MotionTraceClientPacketMixin",
 		"AlpineMotionPacketMixin"
 	],
 	"injectors": {

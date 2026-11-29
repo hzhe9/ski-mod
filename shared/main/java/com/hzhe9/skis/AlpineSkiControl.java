@@ -765,71 +765,6 @@ public final class AlpineSkiControl {
 	}
 
 	/**
-	 * <b>只给临时调试日志用</b>（前缀 {@code skis-align-debug}，<b>定位完随日志一起删</b>）：
-	 * 这一 tick {@link #canAlignOnGround} 会不会跑，以及不跑的原因码。
-	 *
-	 * <p>0 ＝ 会跑（{@code canAlignOnGround} 返回 true）、1 ＝ {@code SkiAir.isStunned}、
-	 * 2 ＝ 不近地（{@code SkiGlide.isNearGroundForSpeed} 为假）、3 ＝ 按着 S（{@code input.backward()}）、
-	 * 4 ＝ 水平速度平方 ≤ {@code 1.0E-4}、5 ＝ 顶墙（{@code SkiGlide.isAgainstWall}）。
-	 *
-	 * <p><b>判据顺序与 {@link #canAlignOnGround} 逐条一致</b>，只是把「return false」换成原因码；
-	 * 方法体<b>只读</b> —— 不写任何表、不推进任何状态、不改速度。
-	 */
-	public static int debugAlignGate(Entity entity, Input input) {
-		if (SkiAir.isStunned(entity.getId())) {
-			return 1;
-		}
-		if (!SkiGlide.isNearGroundForSpeed(entity)) {
-			return 2;
-		}
-		if (input != null && input.backward()) {
-			return 3;
-		}
-		Vec3 motion = entity.getDeltaMovement();
-		if (motion.x * motion.x + motion.z * motion.z <= 1.0E-4D) {
-			return 4;
-		}
-		return SkiGlide.isAgainstWall(entity) ? 5 : 0;
-	}
-
-	/**
-	 * <b>只给临时调试日志用</b>（前缀 {@code skis-align-debug-srv}，<b>定位完随日志一起删</b>）：
-	 * 每 tick 打一行<b>服务端</b>状态，用来确认服务端那份 {@code BODY_YAW} / {@code ALIGN_SIDE} 与客户端是否分叉。
-	 *
-	 * <p><b>只读</b>：不写任何表、不推进任何状态、不改速度 —— 与 {@link #debugAlignGate} 同一口径。
-	 * <b>不过滤</b>：调用点已经排除了非双板玩家，这里每 tick 每个玩家都打一行。
-	 *
-	 * <p>字段顺序 / 位数固定（逗号分隔）：{@code id, onGround, terrainGap(2), speed(3), bodyYaw(1),
-	 * velAngle(1), residual(1), side, gate, clientAuth, ad}。其中
-	 * {@code bodyYaw} 读<b>服务端那张表</b>（{@link #bodyYaw(int, float, boolean)} 传 {@code false}）、
-	 * {@code velAngle} ＝ {@code atan2(-x, z)} 度、{@code residual} ＝ {@code wrapDegrees(bodyYaw - velAngle)}、
-	 * {@code side} ＝ {@link #lockedAlignSide(int, boolean)}（服务端那份）、
-	 * {@code gate} ＝ {@link #debugAlignGate} 那套原因码（{@code input} 为 null 按「没按 S」处理）、
-	 * {@code ad} ＝ {@link SnowboardControl#sideSign} 取整（{@code input} 为 null 时 0）。
-	 *
-	 * @param player 服务端玩家（调用点在 {@link SkiGlide} 的双板分支，已确认是双板）
-	 * @param input  这一 tick 的客户端输入，可为 {@code null}
-	 */
-	public static void debugServerAlign(ServerPlayer player, Input input) {
-		Vec3 motion = player.getDeltaMovement();
-		float bodyYaw = bodyYaw(player.getId(), player.getYRot(), false);
-		float velAngle = (float) Math.toDegrees(Math.atan2(-motion.x, motion.z));
-		float residual = Mth.wrapDegrees(bodyYaw - velAngle);
-		SkisMod.LOGGER.info("[skis-align-debug-srv] {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}",
-				player.getId(),
-				player.onGround() ? 1 : 0,
-				String.format(java.util.Locale.ROOT, "%.2f", SkiGlide.scanGround(player).terrainGap()),
-				String.format(java.util.Locale.ROOT, "%.3f", motion.horizontalDistance()),
-				String.format(java.util.Locale.ROOT, "%.1f", bodyYaw),
-				String.format(java.util.Locale.ROOT, "%.1f", velAngle),
-				String.format(java.util.Locale.ROOT, "%.1f", residual),
-				(int) lockedAlignSide(player.getId(), false),
-				debugAlignGate(player, input),
-				player.isClientAuthoritative() ? 1 : 0,
-				input == null ? 0 : (int) SnowboardControl.sideSign(input));
-	}
-
-	/**
 	 * <b>这一 tick 要不要做「贴地对齐」</b>（服务端包装，{@link SkiGlide} 的双板分支在用；判据见
 	 * {@link #canAlignOnGround}）。
 	 *
@@ -946,22 +881,6 @@ public final class AlpineSkiControl {
 		}
 		sides.put(entity.getId(), side);
 		return side;
-	}
-
-	/**
-	 * <b>读出这一端锁存的「身体轴线取哪一侧」</b>（{@code +1} ＝ 前方 {@code BODY_YAW}、{@code -1} ＝ 后方
-	 * {@code BODY_YAW + 180}、{@code 0} ＝ 这张表里还没有这个 id）。
-	 *
-	 * <p>只给<b>临时调试日志</b>用（前缀 {@code skis-align-debug}，定位「平地落地后回正延迟」）：
-	 * {@link #alignSide} 是 private，而调试那边要「只读、不写」—— 所以这里只 {@code get}、不 {@code put}，
-	 * 不会推进 / 改写任何锁存状态，对回正手感零影响。定位完随日志一起删。
-	 */
-	public static float lockedAlignSide(int entityId, boolean clientSide) {
-		Float stored = table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).get(entityId);
-		if (stored == null) {
-			return 0.0F;
-		}
-		return stored > 0.0F ? 1.0F : -1.0F;
 	}
 
 	/**
