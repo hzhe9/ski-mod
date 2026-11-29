@@ -259,9 +259,13 @@ public final class SkiGlide {
 			// 客户端歪掉的方向只能由客户端自己掰回来。
 			SnowboardControl.alignCarveHeading(player, player.getLastClientInput());
 		} else {
-			// 双板：整 tick 最后一个写速度的点 —— 转向期间速度方向由「入弯方向角 + 身体累计转角」推导，
-			// 模型转多少、速度方向就转多少（上面 alignVelocity 是 7°/tick 限幅、目标取身体轴线近侧，空中 / 按 S 不跑）。
-			AlpineSkiControl.alignTurnHeading(player);
+			// 双板：整 tick 最后一个写速度的点 —— 速度方向每 tick 朝**身体轴线近侧**限幅回正，
+			// 步长 max(基准 7.0°, |本 tick 身体转角|) 再夹 45°（贴地且没按 S 时才跑；空中 / 顶墙一律不动）。
+			// 与单板 alignCarveHeading 同一构造，不再有「转向期间由入弯方向推导」那一套 ——
+			// 落地 / 转向 / 撞墙共用一个速率，不会出现坡上与平地落地手感不一致。
+			if (AlpineSkiControl.shouldAlignOnGround(player, player.getLastClientInput())) {
+				AlpineSkiControl.alignVelocity(player);
+			}
 		}
 		if (player.level().getGameTime() % REFRESH_INTERVAL_TICKS == 0L) {
 			glidePush(player);
@@ -282,9 +286,9 @@ public final class SkiGlide {
 		AlpineSkiControl.ensureLocked(player.getId(), player.getYRot(), false);
 		Input input = player.getLastClientInput();
 		double side = SnowboardControl.sideSign(input);
-		if (side != 0.0D) {
-			AlpineSkiControl.turnBody(player.getId(), player.getYRot(), side, false);
-		}
+		// 每 tick 都调（side = 0 时写入量就是 0）：turnBody 顺带记下本 tick 实际转角（回正步长 = max(7°, 它)），
+		// 这张表每 tick 必须从本 tick 的量起算，不能沿用上一 tick 的。客户端 SkisClient 也是每 tick 都调，两端一致。
+		AlpineSkiControl.turnBody(player.getId(), player.getYRot(), side, false);
 		// 顺序：先 A/D 再 W；S（后退）不触发。只转身体，视角靠 SkiViewSmoothing 收敛。
 		// <b>A / D 有输入就不追视角</b>：追视角 4.8°/tick > A / D 的 4.0°/tick，两个一起写同一张
 		// BODY_YAW 会互相抵消 / 反向（「按着 W 时 D 不起作用」），W 的前进不受影响 —— 口径与客户端
@@ -682,7 +686,7 @@ public final class SkiGlide {
 		if (decay == null) {
 			return;                                             // 刹车那一 tick 已在分支里结算并返回
 		}
-		// 分支里可能刚做过落地对齐（只改方向、不改水平速度大小）—— 重读一次，别拿陈旧值往下走
+		// 分支里刚写过速度大小（落地调整账本）—— 重读一次，别拿陈旧值往下走
 		motion = player.getDeltaMovement();
 		speed = motion.horizontalDistance();
 
@@ -775,14 +779,8 @@ public final class SkiGlide {
 			MOMENTUM.put(id, momentum);
 			return null;   // 刹车这一 tick 不走下面「朝视角方向重写速度」那套（否则就又拨方向了）
 		}
-		// ——— 落地对齐（只在双板分支）：A / D 转完身落地，速度方向要快速朝身体前方掰 ———
-		// 以前方向只在 speed < momentum 时经 GlideSteering.steer（STEER_RATE 0.2 的 lerp）慢慢摆，
-		// 玩家自己的速度不掉就直接 return，方向永远不跟 →「转完身落地不跟手」。
-		// 现在贴地（且没按 S、还有速度）就先掰一步方向，判定与执行都在 AlpineSkiControl。
-		if (AlpineSkiControl.shouldAlignOnGround(player, keys)) {
-			AlpineSkiControl.alignVelocity(player);
-			// 对齐只改方向、不改水平速度大小，但下面用的是 motion / speed —— 重读，别拿陈旧值往下走
-		}
+		// ——— 贴地对齐不在这里：它挪到 tickPlayer 末尾（整 tick 最后一个写速度的位置），
+		// 这样下面 momentum 托底 / steer 写的方向不会把刚掰过去的角度又覆盖掉。
 		// 没按 S（或已停下 / 在倒滑）时才走常规托底：动量原样托住速度。
 		return AlpineSkiControl.momentumDecay();
 	}

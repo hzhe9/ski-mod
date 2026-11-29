@@ -4,13 +4,12 @@ import com.hzhe9.skis.config.SkisConfig;
 
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
 /**
- * <b>设置页（手写原版控件，不引 Cloth Config）</b>：标题 + 三个开关 + 完成按钮。
+ * <b>设置页（手写原版控件，不引 Cloth Config）</b>：三个开关 + 完成按钮。
  *
  * <p>写法与加载器无关，放在 {@code shared/client}：
  * <ul>
@@ -25,8 +24,12 @@ import net.minecraft.network.chat.Component;
  * {@code skis.config.on} / {@code skis.config.off}。改动<b>立刻写进 {@code config/skis.json}</b>，
  * 三个开关都是「下次判定时读」，所以关掉设置页就即时生效，不用重启。
  *
- * <p>用 {@code CycleButton}（原版「开 / 关」那种两态按钮）+ {@code StringWidget} 当标题 ——
- * 26.2 的渲染改成了 extract / submit 那套，这里不自己画字，交给原版控件，跨版本最稳。
+ * <p><b>没有标题</b>（用户要求去掉）：页面打开者（Mod Menu / 模组列表）本身已经写着模组名，页内再挂一行
+ * 「现代滑雪板设置」是重复的一句。原先那个 {@code StringWidget} 标题与它的翻译键 {@code skis.config.title}
+ * 一起删了，控件块整体上移、按「三行开关 + 完成按钮」的总高度垂直居中。
+ *
+ * <p>用 {@code CycleButton}（原版「开 / 关」那种两态按钮）；26.2 的渲染改成了 extract / submit 那套，
+ * 这里不自己画字，交给原版控件，跨版本最稳。
  */
 public class SkisConfigScreen extends Screen {
 	/** 一行控件的宽度与高度（与原版按钮同尺寸）。 */
@@ -34,12 +37,16 @@ public class SkisConfigScreen extends Screen {
 	private static final int ROW_HEIGHT = 20;
 	/** 行距（含 6 像素间隙）。 */
 	private static final int ROW_SPACING = 26;
+	/** 控件块总高：三行开关（各占一个 {@link #ROW_SPACING}）＋ 完成按钮那一行 → 垂直居中用。 */
+	private static final int BLOCK_HEIGHT = ROW_SPACING * 3 + ROW_HEIGHT;
 
 	/** 从哪一页打开的（Mod Menu / 模组列表）：关掉时回到那一页，而不是直接回游戏。 */
 	private final Screen parent;
 
 	public SkisConfigScreen(Screen parent) {
-		super(Component.translatable("skis.config.title"));
+		// 没有标题：{@code Screen} 的 title 只被原版的无障碍 / 默认渲染用，这里给空组件，
+		// 不再占一个 {@code skis.config.title} 翻译键（该键已删）。
+		super(CommonComponents.EMPTY);
 		this.parent = parent;
 	}
 
@@ -52,12 +59,8 @@ public class SkisConfigScreen extends Screen {
 	protected void init() {
 		int centerX = this.width / 2;
 		int x = centerX - ROW_WIDTH / 2;
-		int y = this.height / 6 + 4;
-
-		StringWidget title = new StringWidget(this.title, this.font);
-		title.setPosition(centerX - title.getWidth() / 2, y);
-		this.addRenderableWidget(title);
-		y += ROW_SPACING + 6;
+		// 没有标题行，三行开关 + 完成按钮整块按总高度垂直居中
+		int y = (this.height - BLOCK_HEIGHT) / 2;
 
 		this.addRenderableWidget(toggle(x, y,
 				Component.translatable("skis.config.view_follows_steering"),
@@ -72,7 +75,7 @@ public class SkisConfigScreen extends Screen {
 		this.addRenderableWidget(toggle(x, y,
 				Component.translatable("skis.config.flip_penalty"),
 				SkisConfig.flipPenalty(), SkisConfig::setFlipPenalty));
-		y += ROW_SPACING + 12;
+		y += ROW_SPACING;
 
 		this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> this.onClose())
 				.bounds(x, y, ROW_WIDTH, ROW_HEIGHT)

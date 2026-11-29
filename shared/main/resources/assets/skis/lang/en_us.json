@@ -16,7 +16,6 @@
   "item.skis.snowboard.leopard": "Leopard Snowboard",
   "itemGroup.skis": "Ski Gear",
   "message.skis.no_riding": "You can't ride while wearing skis",
-  "skis.config.title": "Modern Skis Settings",
   "skis.config.view_follows_steering": "View Follows Steering",
   "skis.config.flip_reward": "Flip Landing Reward",
   "skis.config.flip_penalty": "Flip Crash Penalty",
