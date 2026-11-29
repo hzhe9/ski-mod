@@ -82,5 +82,10 @@ public final class SkiPlatforms {
 		public boolean isPhysicalClient() {
 			return false;   // 没接上加载器：当成服务端（客户端 mixin 整份跳过）
 		}
+
+		@Override
+		public java.nio.file.Path configDir() {
+			return java.nio.file.Path.of("config");   // 兜底：相对工作目录（正常永远走不到）
+		}
 	}
 }

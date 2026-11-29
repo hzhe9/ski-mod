@@ -7,6 +7,7 @@ import com.hzhe9.skis.SnowboardAxis;
 
 import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SnowboardControl;
+import com.hzhe9.skis.config.SkisConfig;
 import com.hzhe9.skis.SwingHooks;
 import java.util.function.Function;
 import com.hzhe9.skis.platform.SkiPlatforms;
@@ -173,12 +174,15 @@ public class SkisClient {
 			// ——— 双板：A / D 转身体 5.0°/tick，W 再朝视角方向补 4.8°/tick ———
 			// A / D 转出来的这一份视角也跟着转（同速同向）：这里把 turnBody 实际写入量记给
 			// client/SkiViewSmoothing，由它按帧把视角一起转（mouse 给的相对偏角原样保留）。
-			// 视角本身仍由鼠标管（第三人称不限位、第一人称 ±90°）。
+			// 视角本身仍由鼠标管（第三人称不限位、第一人称 ±120°）。
 			// 「W 追视角」那一份不记 —— 视角若跟着它转，身体永远追不上视角、会越转越快。
 			AlpineSkiControl.ensureLocked(player.getId(), player.getYRot(), true);
 			float bodyBefore = AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true);
 			AlpineSkiControl.turnBody(player.getId(), player.getYRot(), SnowboardControl.sideSign(keys), true);
-			if (player == self) {
+			// 「视角跟随转向」开关（config/skis.json，默认开）：关掉时**不**把这一份转角记给视角 ——
+			// 身体照转（A / D 的转向手感不变），视角留在世界坐标里不动、只听鼠标；
+			// 第三人称不限位、第一人称 ±120° 的限位逻辑与这个开关无关，照旧生效。
+			if (player == self && SkisConfig.viewFollowsSteering()) {
 				SkiViewSmoothing.noteBodyInputTurn(Mth.wrapDegrees(
 						AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true) - bodyBefore));
 			}
@@ -231,8 +235,8 @@ public class SkisClient {
 			if (ShoulderSurfingCompat.isActive()) {
 				player.setYHeadRot(yaw + (board ? SnowboardControl.headOffset(player.getId(), true) : 0.0F));
 			} else if (!player.isPassenger() && !player.isSleeping()) {
-				// ——— 原版第三人称：<b>头模型</b>硬夹在 ±90°，视角（yRot / 相机）不限位、继续自由转 ———
-				// <b>两块板同一套</b>（用户 2026-11-18：双板改成单板那套「视角不限位、头模型 ±90°」）。
+				// ——— 原版第三人称：<b>头模型</b>硬夹在 ±120°，视角（yRot / 相机）不限位、继续自由转 ———
+				// <b>两块板同一套</b>（双板与单板共用 {@code HEAD_MODEL_LIMIT_DEGREES}，第一人称视角也读它）。
 				// yHeadRot 是「头模型」的唯一来源（LivingEntityRenderer#extractRenderState 把它经
 				// wrapDegrees(yHeadRot − yBodyRot) 塞进 render state 的 yRot → HumanoidModel 的 head.yRot）。
 				// 不写这一句时原版 tickHeadTurn 每 tick 把 yHeadRot 抄成 yRot：视角转多少头就转多少（无限位）。
@@ -240,7 +244,7 @@ public class SkisClient {
 				// <b>每 tick 现算，不读任何跨 tick 的累加偏角</b>：入参 = 当前视 yaw − 锁定身体朝向（+ 折叠 + 夹 90
 				// 都在 headModelOffset 里）。上一版读 SkiViewSmoothing 的「连续累加偏角」，转几圈后那个量已经是
 				// 495 / 585…，夹出来恒为上限、且自己不会回到真实夹角 —— 头模型就永久冻在背后（用户实测的回归）。
-				// 视 yaw 与身体朝向都是这一 tick 的瞬时值，所以从 ±90 以外转回来时头当 tick 就继续跟视角。
+				// 视 yaw 与身体朝向都是这一 tick 的瞬时值，所以从 ±120 以外转回来时头当 tick 就继续跟视角。
 				//
 				// <b>唯一的例外是「翻侧」</b>：视角扫过正背后时头模型的目标从 +90 翻到 −90，旧写法一 tick 之内
 				// 横穿 180°（看上去是头一下从左甩到右）。交给 HeadTurnSmoothing：没翻侧时它逐字返回

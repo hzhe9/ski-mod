@@ -16,4 +16,9 @@ public final class FabricPlatform implements SkiPlatform {
 	public boolean isPhysicalClient() {
 		return FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;
 	}
+
+	@Override
+	public java.nio.file.Path configDir() {
+		return FabricLoader.getInstance().getConfigDir();
+	}
 }

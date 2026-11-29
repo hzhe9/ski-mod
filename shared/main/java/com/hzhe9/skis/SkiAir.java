@@ -1,5 +1,6 @@
 package com.hzhe9.skis;
 
+import com.hzhe9.skis.config.SkisConfig;
 import com.hzhe9.skis.util.IdMap;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -45,8 +46,9 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p><b>落地判定</b>：按「与直立的最小角距」—— a ＝ 角度对 360 取模后映射到 (−180,180]，
  * {@code |a| ≤ 该板的 FLIP_LANDING_TOLERANCE_DEGREES}（±45°）＝干净落地（角度归零、不掉速）；
- * 否则＝摔倒：水平速度 ×该板的 {@code CRASH_SPEED_MULTIPLIER}、向上速度归零、进入该板的
- * {@code CRASH_STUN_TICKS}（20）失控（<b>失控期间禁止起跳</b>）。多翻了几圈只要停在直立附近也算净落。
+ * 否则＝摔倒：水平速度 ×该板的 {@code CRASH_SPEED_MULTIPLIER}（0.5）、向上速度归零、进入该板的
+ * {@code CRASH_STUN_TICKS}（20）失控（<b>失控期间禁止起跳</b>），丢掉的那一份在 2 秒内线性补回
+ * （与净落奖励同一个「落地调整」账本，只是符号相反）。多翻了几圈只要停在直立附近也算净落。
  *
  * <p><b>冷却与落地禁跳</b>：该板的 {@code JUMP_COOLDOWN_TICKS}（10）在起跳成功时置满；落地沿也重新起算，
  * 但<b>只在这一趟腾空里起过跳（{@code jumpedThisAir}）或开过翻（{@code flipStarted}）时</b> ——
@@ -718,21 +720,31 @@ public final class SkiAir {
 		}
 		boolean clean = isCleanLanding(angleDegrees, tuning);
 		if (clean) {
-			// 净落：这一趟真的翻过就奖励一次瞬间加速（用户 2026-11-24），其余什么都不做
+			// 净落：这一趟真的翻过就起一笔正账本（奖励 ×1.3，多出来的那一份在 2 秒内线性褪掉）；
+			// flipReward 关掉时倍率按 1.0 处理（boostFlipLanding 自己看配置）
 			boostFlipLanding(player, angleDegrees, tuning);
 			return true;
+		}
+		if (!SkisConfig.flipPenalty()) {
+			// 惩罚开关关掉：摔倒判定照旧（角度归零、不奖励），但<b>不</b>降速、<b>不</b>扣血、也<b>不</b>进失控
+			return false;
 		}
 		AirState state = state(player);
 		state.stunTicks = tuning.crashStunTicks();
 		Vec3 motion = player.getDeltaMovement();
+		double before = motion.horizontalDistance();   // 摔倒前的水平速度：负账本要补回的就是这一份
 		player.setDeltaMovement(motion.x * tuning.crashSpeedMultiplier, Math.min(motion.y, 0.0D),
 				motion.z * tuning.crashSpeedMultiplier);
 		player.hurtMarked = true;   // 让客户端跟着服务端速度走（不 setPos）
-		// 降速必须与「压动量」同时做（与上面 startDash 对称：一个是奖励入口、一个是惩罚入口）：
+		// 降速必须与「压动量」同时做（奖励与惩罚是同一个「落地调整」账本的两种符号）：
 		// 只降速的话，SkiGlide.applyMomentum 下一 tick 就把 momentum = max(momentum, speed) 用摔倒前的
 		// 旧动量把速度托回 99.8%，惩罚形同虚设；只压动量的话玩家自己那条速度还在，也等于没摔。
-		// 压到「摔倒后的速度」而不是 0：清零后重力 / 小坡 / 按键都推不动；之后速度靠下落重新积累。
+		// 压到「摔倒后的速度」而不是 0：清零后重力 / 小坡 / 按键都推不动。
 		SkiGlide.applyCrashMomentum(player);
+		// 负账本：这一下丢掉的那一份（after − before）交给 SkiGlide，在 LANDING_ADJUST_TICKS
+		// （40 tick ＝ 2 秒）里每 tick 线性补回一点，同时作用于实际速度与动量 ——
+		// 所以摔倒后速度先真的降到 50%，再沿直线回到摔倒前的速度（这段仍在前面的 20 tick 失控里）。
+		SkiGlide.startLandingAdjust(player, before * tuning.crashSpeedMultiplier - before);
 		if (tuning.crashDamageMax() > 0.0D) {
 			double missing = Math.abs(uprightOffsetDegrees(angleDegrees)) / 180.0D;
 			// 伤害类型必须是 generic（不能是 fall）：SnowLanding 在 hurtServer 的 ALLOW_DAMAGE 上
@@ -746,12 +758,12 @@ public final class SkiAir {
 	}
 
 	/**
-	 * <b>净落奖励：翻完正中落地 → 一次 3 秒的冲刺</b>（用户 2026-11-24：原来是一次性瞬时加速，
-	 * 改成「额外那份速度在 3 秒内线性衰减到 0」，相当于一小段冲刺）。
+	 * <b>净落奖励：翻完正中落地 → 水平速度 ×{@code flipLandingBoostMultiplier}（1.3），多出来的那一份在 2 秒内线性褪掉</b>。
 	 *
-	 * <p>判据两条，任一不满足就一点速度都不动：
+	 * <p>判据三条，任一不满足就一点速度都不动：
 	 * <ol>
 	 *   <li>{@code tuning.flipLandingBoostMultiplier() > 1.0}（关掉时传 1.0）；</li>
+	 *   <li>{@code SkisConfig.flipReward()} 为真（配置里关掉「空翻成功奖励」时整份不结算）；</li>
 	 *   <li><b>这一趟真的翻过</b> —— 落地角度与直立的最小角距 {@code ≠ 0}。从没转过的人落地角度恒为 0
 	 *       （角度每 tick 加 {@code FLIP_DEGREES_PER_TICK} 16°，0 只出现在没开翻的情形），所以
 	 *       「纯滑落 / 走下台阶 / 小跳落地」不会被奖励。翻满一圈（0 mod 360）也按此判，
@@ -759,9 +771,10 @@ public final class SkiAir {
 	 * </ol>
 	 *
 	 * <p>落地当 tick 先把水平速度 ×{@code multiplier}（只改水平分量，{@code y} 不动），再把这份
-	 * <b>额外速度</b>交给 {@link SkiGlide#startDash}：它在 {@link SkiGlide#DASH_TICKS}（3 秒）内被逐 tick
-	 * 线性扣掉，同时 {@code SkiGlide} 的速度上限也临时放开同样多 —— 所以冲刺期间可以短暂超过该板的速度上限，
-	 * 3 秒后那一刻的加成正好归零、上限也回到原值。
+	 * <b>额外速度</b>作为一笔<b>正账本</b>交给 {@link SkiGlide#startLandingAdjust}：它在
+	 * {@link SkiGlide#LANDING_ADJUST_TICKS}（40 tick ＝ 2 秒）内被逐 tick 线性扣掉，同时
+	 * {@code SkiGlide} 的速度上限也临时放开同样多 —— 所以奖励期间可以短暂超过该板的速度上限，
+	 * 2 秒后那一刻的加成正好归零、上限也回到原值。惩罚走同一个账本的负号（见 {@link #applyLanding}）。
 	 *
 	 * <p>写完置 {@code hurtMarked = true}（不 setPos）：客户端才吃得到这一下，与摔倒降速同一条路。
 	 * <b>只在服务端</b>（{@link #applyLanding}）：与摔下降速同口径 —— 客户端速度是预测值，
@@ -769,8 +782,8 @@ public final class SkiAir {
 	 */
 	private static void boostFlipLanding(ServerPlayer player, double angleDegrees, Tuning tuning) {
 		double multiplier = tuning.flipLandingBoostMultiplier();
-		if (!(multiplier > 1.0D)) {
-			return;   // 关闭（含 NaN）：什么都不做
+		if (!(multiplier > 1.0D) || !SkisConfig.flipReward()) {
+			return;   // 关闭（含 NaN）/ 配置里关掉「空翻成功奖励」：什么都不做
 		}
 		if (Math.abs(uprightOffsetDegrees(angleDegrees)) < 1.0E-9D) {
 			return;   // 这一趟没开过翻：不奖励
@@ -784,10 +797,9 @@ public final class SkiAir {
 		double scale = after / before;
 		player.setDeltaMovement(motion.x * scale, motion.y, motion.z * scale);
 		player.hurtMarked = true;
-		// 额外的那一份不在落地这一 tick 留下永久收益：交给 SkiGlide 在 3 秒内逐 tick 线性扣回
-		SkiGlide.startDash(player, after - before);
+		// 额外的那一份不在落地这一 tick 留下永久收益：作为正账本交给 SkiGlide 在 2 秒内逐 tick 线性褪掉
+		SkiGlide.startLandingAdjust(player, after - before);
 	}
-
 	/**
 	 * 渲染用：当前翻滚角（度）按 {@code partialTick} 在「上一 tick / 本 tick」之间插值。
 	 * 没有状态（没穿板 / 还没 tick 过）返回 0 ＝不转。

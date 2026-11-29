@@ -33,7 +33,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *
  * <p>改输入而不是改速度：原版走路 / 服务端同步全走同一条路，不会和客户端移动预测互抢。
  *
- * <p>这里的 δ 用 {@code 身体朝向 − 视角}：双板的视角可以转（第三人称不限位、第一人称夹 ±90°，
+ * <p>这里的 δ 用 {@code 身体朝向 − 视角}：双板的视角可以转（第三人称不限位、第一人称夹 ±120°，
  * 见 {@code client/SkiViewSmoothing}），所以 δ 不恒为 0 —— 视角怎么转，W / S 都还是沿身体前后。
  * <b>清掉 {@code move.x} 不会影响 A / D 的转向</b>：转向读的是 {@code SnowboardControl.sideSign(Input)}
  * （原始 {@code keyPresses}，见 {@code SkisClient} / {@code SkiGlide}），不是这里返回的向量 ——

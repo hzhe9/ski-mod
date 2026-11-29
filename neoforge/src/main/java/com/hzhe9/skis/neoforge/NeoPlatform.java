@@ -4,6 +4,7 @@ import com.hzhe9.skis.platform.SkiPlatform;
 
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.fml.loading.FMLPaths;
 
 /** NeoForge 侧的 {@link SkiPlatform}：回答「装了哪个模组」与「当前是不是物理客户端」。 */
 public final class NeoPlatform implements SkiPlatform {
@@ -18,5 +19,10 @@ public final class NeoPlatform implements SkiPlatform {
 	@Override
 	public boolean isPhysicalClient() {
 		return FMLEnvironment.getDist().isClient();
+	}
+
+	@Override
+	public java.nio.file.Path configDir() {
+		return FMLPaths.CONFIGDIR.get();
 	}
 }

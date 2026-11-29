@@ -491,69 +491,93 @@ public final class SkiGlide {
 
 	/** 把水平速度压到 {@link GlideSteering#maxGlideSpeed(ServerPlayer)} 以内（垂直分量不动）。 */
 	private static void clampToMaxSpeed(ServerPlayer player) {
-		// 上限按板取（单板 / 双板各自一个值）；净落冲刺期间允许临时超出这一份（见 DASH）
+		// 上限按板取（单板 / 双板各自一个值）；正账本（净落奖励）期间允许临时超出这一份，见 LANDING_ADJUST
 		Vec3 motion = player.getDeltaMovement();
 		double speed = motion.horizontalDistance();
-		double max = GlideSteering.maxGlideSpeed(player) + dashExtra(player.getId());
+		double max = GlideSteering.maxGlideSpeed(player) + landingAdjustExtra(player.getId());
 		if (speed > max) {
 			double keep = max / speed;
 			player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
 		}
 	}
 
-	// ---------------------------------------------------------------- 净落冲刺（只服务端）
-
-	/** 净落冲刺的持续时间（tick）：<b>60 ＝ 3 秒</b>，额外速度在这段时间里<b>线性</b>褪到 0。 */
-	public static final int DASH_TICKS = 60;
+	// ---------------------------------------------------------------- 落地调整（只服务端，带符号账本）
 
 	/**
-	 * 实体 id → <b>还没褪掉的「冲刺额外速度」</b>（格/tick）。
+	 * <b>落地调整的持续时间</b>（tick）：<b>40 ＝ 2 秒</b>。奖励与惩罚<b>共用这一条</b> ——
+	 * 账本里那一份带符号的速度在这段时间里每 tick 走固定的一步（线性），正好 2 秒走完。
+	 */
+	public static final int LANDING_ADJUST_TICKS = 40;
+
+	/**
+	 * 实体 id → <b>还没走完的落地调整量</b>（格/tick，<b>带符号</b>）。
 	 *
-	 * <p>由 {@link SkiAir#applyLanding} 在「这一趟翻过 + 干净落地」时通过 {@link #startDash} 起一次；
-	 * 每 tick 由 {@link #applyMomentum} 褪掉 {@code 初值 / }{@link #DASH_TICKS}（固定步长 ＝ 线性衰减，
-	 * 正好 3 秒到 0），同时把这份量加进速度上限与动量上限，所以冲刺期间可以<b>临时超过</b>该板的速度上限，
-	 * 随着额外速度褪干净，上限自己回到原值。
+	 * <p><b>正数 ＝ 待褪掉的「额外速度」</b>（净落奖励：落地当 tick 水平速度 ×1.3 多出来的那一份），
+	 * 每 tick 从实际速度与动量里各扣掉一步，40 tick 后正好褪干净；
+	 * <b>负数 ＝ 待补回的「缺失速度」</b>（摔倒惩罚：落地当 tick 水平速度 ×0.5 丢掉的那一份），
+	 * 每 tick 往实际速度与动量里各补一步，40 tick 后沿直线回到摔倒前的速度。
+	 *
+	 * <p><b>为什么两边同推</b>（与旧的冲刺衰减同一条理由）：只改实际速度，下一 tick 的
+	 * {@code momentum = max(momentum, speed)} 会拿旧的动量把它托回去；只改动量，玩家自己那条
+	 * {@code deltaMovement} 不变、速度掉不下来。负账本这边反过来：动量每 tick 会被摩擦（×0.998 与撞墙衰减）
+	 * 吃掉一部分，只靠动量补的话速度永远补不满 —— 所以两边各走一步，速度才按 2 秒的斜率平滑变化。
+	 *
+	 * <p><b>只有正账本才放开速度上限</b>（见 {@link #landingAdjustExtra}）：奖励期间可以临时超过该板的
+	 * {@code MAX_SPEED}，随账本褪到 0 自己回到原上限；惩罚是「把丢掉的那一份补回来」，不抬上限。
 	 *
 	 * <p>只在服务端写（速度权威在服务端），脱板 / 断线 / 换世界由 {@link #forgetPhysics} 清掉。
 	 */
-	private static final IdMap<Double> DASH = new IdMap<>();
+	private static final IdMap<Double> LANDING_ADJUST = new IdMap<>();
 
-	/** 实体 id → 冲刺每 tick 褪掉多少（格/tick）＝ 起跳那一刻 {@code 额外速度 / DASH_TICKS}，固定不变。 */
-	private static final IdMap<Double> DASH_STEP = new IdMap<>();
+	/** 实体 id → 落地调整每 tick 走多少（格/tick，带符号）＝ 起账那一刻 {@code 金额 / LANDING_ADJUST_TICKS}，固定不变。 */
+	private static final IdMap<Double> LANDING_ADJUST_STEP = new IdMap<>();
 
-	/** 起一次净落冲刺：{@code extraSpeed}（格/tick）在 {@link #DASH_TICKS} 内线性褪到 0。 */
-	public static void startDash(ServerPlayer player, double extraSpeed) {
-		if (player == null || !(extraSpeed > 1.0E-6D) || !Double.isFinite(extraSpeed)) {
+	/**
+	 * 起一笔<b>落地调整</b>：{@code signedDelta} 是「刚写进速度的那一份调整量」——<b>正 ＝ 多给的</b>
+	 * （净落奖励）、<b>负 ＝ 少给的</b>（摔倒惩罚），单位格/tick。
+	 *
+	 * <p>调用方（{@link SkiAir#applyLanding}）已经在落地当 tick 把 {@code deltaMovement} 改完了
+	 * （奖励 ×1.3 / 惩罚 ×0.5），这里只接管<b>之后 2 秒</b>怎么把这份差额线性走完 —— 奖励褪掉、惩罚补回。
+	 *
+	 * <p><b>上一笔还没走完</b>：同号取绝对值更大的那一笔（同一次落地重复触发不叠成 2 倍），
+	 * 异号直接换掉（刚摔完又跳好了一次，旧的惩罚不该抵消新奖励）；两种情况都重新按整段 2 秒摊斜率。
+	 */
+	public static void startLandingAdjust(ServerPlayer player, double signedDelta) {
+		if (player == null || !(Math.abs(signedDelta) > 1.0E-6D) || !Double.isFinite(signedDelta)) {
 			return;
 		}
 		int id = player.getId();
-		// 已经在冲刺里就取更猛的那一份（连续两次净落取较大者，不叠加成 2 倍），斜率重新按剩余时间摊
-		double remaining = Math.max(DASH.getOrDefault(id, 0.0D), extraSpeed);
-		DASH.put(id, remaining);
-		DASH_STEP.put(id, remaining / DASH_TICKS);
+		double existing = LANDING_ADJUST.getOrDefault(id, 0.0D);
+		double amount = signedDelta;
+		if (existing != 0.0D && Math.signum(existing) == Math.signum(signedDelta)) {
+			amount = Math.abs(existing) >= Math.abs(signedDelta) ? existing : signedDelta;
+		}
+		LANDING_ADJUST.put(id, amount);
+		LANDING_ADJUST_STEP.put(id, amount / LANDING_ADJUST_TICKS);
 	}
 
 	/**
-	 * <b>摔倒结算：把动量压到「摔倒后的速度」，并清掉这一 id 的净落冲刺</b>。
+	 * <b>摔倒结算：把动量压到「摔倒后的速度」，并清掉上一笔落地调整</b>。
 	 *
-	 * <p>{@link SkiAir#applyLanding} 的摔倒分支把水平速度乘上 {@code CRASH_SPEED_MULTIPLIER}（0.35）之后调这里。
+	 * <p>{@link SkiAir#applyLanding} 的摔倒分支把水平速度乘上 {@code CRASH_SPEED_MULTIPLIER}（0.5）之后调这里，
+	 * 随后再起一笔<b>负</b>账本（{@link #startLandingAdjust}），让丢掉的那一份在 2 秒内线性补回来。
 	 *
 	 * <p><b>为什么必须与降速同时做</b>（两处少一处都白改）：
 	 * <ul>
 	 *   <li><b>只降速不压动量</b> —— {@link #applyMomentum} 每 tick 都先做 {@code momentum = max(momentum, speed)}，
 	 *       而 {@code MOMENTUM} 里存的还是摔倒<b>之前</b>的速度，于是下一 tick 就把速度托回原值的 99.8%，
-	 *       惩罚只在落地那一 tick 存在（这就是本次修的 bug）；</li>
+	 *       惩罚只在落地那一 tick 存在；</li>
 	 *   <li><b>只压动量不降速</b> —— 玩家自己那条 deltaMovement 还是满速，动量高低根本不影响它
 	 *       （{@code applyMomentum} 只在 {@code speed < momentum} 时才插手）。</li>
 	 * </ul>
 	 *
 	 * <p><b>压到「摔倒后的速度」而不是 0</b>：清零会让地心引力 / 小坡 / 玩家的按键都推不动
-	 * （动量归零后 {@code applyMomentum} 不托底，雪面摩擦每 tick 还吃掉一大截）；
-	 * 也不是保留 1.0。之后速度靠<b>下落（下坡重力分量）重新积累</b>，动量随每 tick 的
-	 * {@code max(momentum, speed)} 跟着长回来 —— 惩罚真的持续到玩家重新加速为止。
+	 * （动量归零后 {@code applyMomentum} 不托底，雪面摩擦每 tick 还吃掉一大截）；也不是保留 1.0。
+	 * 摔倒当 tick 速度是真的降到 50%，之后由<b>负账本</b>在 2 秒内沿直线补回摔倒前的速度
+	 * （这段同时还在失控里，失控仍是 20 tick）。
 	 *
-	 * <p>同时清 {@link #DASH} / {@link #DASH_STEP}：净落冲刺是「翻好了」的奖励，摔倒后不该继续生效
-	 * （否则刚摔完还带着几秒的额外速度，且 {@code clampToMaxSpeed} 的上限也被放开）。
+	 * <p>同时清 {@link #LANDING_ADJUST} / {@link #LANDING_ADJUST_STEP}：上一笔正账本是「翻好了」的奖励，
+	 * 摔倒后不该继续生效（否则刚摔完还带着几秒的额外速度，且 {@code clampToMaxSpeed} 的上限也被放开）。
 	 */
 	public static void applyCrashMomentum(ServerPlayer player) {
 		if (player == null) {
@@ -568,35 +592,43 @@ public final class SkiGlide {
 		} else {
 			MOMENTUM.put(id, momentum);
 		}
-		DASH.remove(id);
-		DASH_STEP.remove(id);
-	}
-
-	/** 这个 id 当前还没褪掉的冲刺额外速度（格/tick）；没有冲刺＝0。 */
-	public static double dashExtra(int entityId) {
-		return DASH.getOrDefault(entityId, 0.0D);
+		LANDING_ADJUST.remove(id);
+		LANDING_ADJUST_STEP.remove(id);
 	}
 
 	/**
-	 * 褪掉本 tick 的那一份，返回要扣掉的量（格/tick）；没有冲刺返回 0。
+	 * 这个 id 当前<b>正账本</b>还没褪掉的额外速度（格/tick）；负账本 / 没有账本＝0。
 	 *
-	 * <p>扣的量由调用方<b>同时</b>从动量与玩家实际速度里减掉：只扣速度会被下一 tick 的动量托回去，
-	 * 只扣动量则玩家自己滑得更快、速度迟迟不掉。两边同扣，速度才按 3 秒的斜率平滑掉下来。
+	 * <p>给速度上限用：{@code clampToMaxSpeed} 与 {@code applyMomentum} 都把上限加这么多，
+	 * 所以奖励期间可以短暂超过该板的上限，褪干净后上限自己回到原值；惩罚（负账本）<b>不</b>放开上限。
 	 */
-	private static double takeDashStep(int entityId) {
-		double remaining = DASH.getOrDefault(entityId, 0.0D);
-		if (remaining <= 1.0E-6D) {
-			DASH.remove(entityId);
-			DASH_STEP.remove(entityId);
+	public static double landingAdjustExtra(int entityId) {
+		return Math.max(0.0D, LANDING_ADJUST.getOrDefault(entityId, 0.0D));
+	}
+
+	/**
+	 * 取本 tick 要走的<b>带符号</b>一步（正 ＝ 从速度里扣掉、负 ＝ 往速度里补）；没有账本返回 0。
+	 *
+	 * <p>量由调用方<b>同时</b>加到动量与实际速度上（见 {@link #applyMomentum}）：只动一边的话，
+	 * 正账本会被动量托回去、负账本会被摩擦吃掉 —— 速度都不会按 2 秒的斜率走。
+	 */
+	private static double takeLandingAdjustStep(int entityId) {
+		double remaining = LANDING_ADJUST.getOrDefault(entityId, 0.0D);
+		if (Math.abs(remaining) <= 1.0E-6D) {
+			LANDING_ADJUST.remove(entityId);
+			LANDING_ADJUST_STEP.remove(entityId);
 			return 0.0D;
 		}
-		double step = Math.min(remaining, DASH_STEP.getOrDefault(entityId, remaining));
+		double step = LANDING_ADJUST_STEP.getOrDefault(entityId, remaining);
+		if (Math.abs(step) > Math.abs(remaining)) {
+			step = remaining;
+		}
 		double left = remaining - step;
-		if (left <= 1.0E-6D) {
-			DASH.remove(entityId);
-			DASH_STEP.remove(entityId);
+		if (Math.abs(left) <= 1.0E-6D) {
+			LANDING_ADJUST.remove(entityId);
+			LANDING_ADJUST_STEP.remove(entityId);
 		} else {
-			DASH.put(entityId, left);
+			LANDING_ADJUST.put(entityId, left);
 		}
 		return step;
 	}
@@ -629,13 +661,15 @@ public final class SkiGlide {
 		boolean carving = board && SnowboardControl.isCarving(id, keys, speed);
 		// 动量先托住当前速度：两条分支原本各写一次这一句，提到分派之前（早退路径不读它，等价）
 		momentum = Math.max(momentum, speed);
-		// 净落冲刺：这一 tick 从「动量」与「实际速度」里同时褪掉一份（固定步长＝线性，DASH_TICKS 内到 0）。
-		// 只扣一边不行：只扣速度会被下一 tick 的动量托回去，只扣动量则玩家自己滑得更快、速度迟迟不掉。
-		double dashStep = takeDashStep(id);
-		if (dashStep > 0.0D) {
-			momentum = Math.max(0.0D, momentum - dashStep);
-			if (speed > dashStep) {
-				double keep = (speed - dashStep) / speed;
+		// 落地调整：这一 tick 从「动量」与「实际速度」里同时走一步 —— 正账本褪掉额外速度、负账本补回缺失速度。
+		// 只动一边不行：只动速度会被下一 tick 的动量托回去（正账本）或被摩擦吃掉（负账本），
+		// 只动量则玩家自己那条 deltaMovement 不变。两边同推，速度才按 LANDING_ADJUST_TICKS 的斜率平滑走。
+		double adjustStep = takeLandingAdjustStep(id);
+		if (adjustStep != 0.0D) {
+			momentum = Math.max(0.0D, momentum + adjustStep);
+			double target = speed + adjustStep;
+			if (speed > 1.0E-6D && target > 1.0E-6D) {
+				double keep = target / speed;
 				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
 				motion = player.getDeltaMovement();
 				speed = motion.horizontalDistance();
@@ -666,8 +700,8 @@ public final class SkiGlide {
 		//    **摩擦后**的速度（雪面 0.546×入场），所以动量永远爬不回入场速度 —— 整段弯里每次撞墙都停在
 		//    0.30，一自由就跳回 0.55（0.30 ↔ 0.55 的阶跌就是这么来的），要到出弯才彻底恢复。
 		momentum *= hitDecay ? MOMENTUM_DECAY_ON_HIT : decay;
-		// 速度上限（按板）；冲刺期间临时放开这一份额外速度，随它褪到 0 自己回到原上限
-		momentum = Math.min(momentum, GlideSteering.maxGlideSpeed(player) + dashExtra(id));
+		// 速度上限（按板）；正账本期间临时放开这一份额外速度，随它褪到 0 自己回到原上限（负账本不放开）
+		momentum = Math.min(momentum, GlideSteering.maxGlideSpeed(player) + landingAdjustExtra(id));
 
 		if (momentum < MOMENTUM_MIN) {
 			MOMENTUM.remove(id);
@@ -1088,9 +1122,9 @@ public final class SkiGlide {
 		DESCEND_ACCUM.remove(id);
 		MOMENTUM.remove(id);
 		HIT_TICKS.remove(id);
-		// 净落冲刺也要一起丢：脱板 / 断线之后不能再拿着上一段的速度
-		DASH.remove(id);
-		DASH_STEP.remove(id);
+		// 落地调整（奖励 / 惩罚账本）也要一起丢：脱板 / 断线之后不能再拿着上一段的速度
+		LANDING_ADJUST.remove(id);
+		LANDING_ADJUST_STEP.remove(id);
 	}
 
 	/**

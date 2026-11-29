@@ -305,18 +305,19 @@ public final class AlpineSkiControl {
 	 * 直立附近也算净落）。<b>±45° 与单板同值</b>（两块板各一个常量，改一块不动另一块）。
 	 */
 	private static final double FLIP_LANDING_TOLERANCE_DEGREES = 45.0D;
-	/** <b>双板</b>：摔倒时水平速度保留的比例（0.35 ＝ 掉 65%）。 */
-	private static final double CRASH_SPEED_MULTIPLIER = 0.35D;
+	/** <b>双板</b>：摔倒时水平速度保留的比例（<b>0.5</b> ＝ 掉一半）；丢掉的那一半由 {@code SkiGlide} 的落地调整负账本在 2 秒内线性补回（{@code LANDING_ADJUST_TICKS} 40 tick）。 */
+	private static final double CRASH_SPEED_MULTIPLIER = 0.5D;
 	/** <b>双板</b>：摔倒后失控多少 tick（20 tick ＝ 1 s）：转向 / 压刃 / carve / 追视角全部跳过。 */
 	private static final int CRASH_STUN_TICKS = 20;
 	/** <b>双板</b>：摔倒扣血的上限（4.0 ＝ 偏差 180° 扣 2 颗心、90° 扣 1 颗心）；为什么用 {@code generic()} 而不是 {@code fall()} 见 {@link AirTuningSpec}。 */
 	private static final double CRASH_DAMAGE_MAX = 4.0D;
 	/**
 	 * <b>双板：净落奖励</b>（水平速度倍率，<b>1.30</b>）：这一趟真的翻过（落地角度 ≠ 0 mod 360）
-	 * 且干净落地时，水平速度 ×1.30，<b>多出来的那一份在 3 秒内线性衰减到 0</b>（相当于一小段冲刺，
-	 * 衰退期间允许短暂超过 {@link #MAX_SPEED}）—— 用户 2026-11-24 由「一次性瞬间加速」改成本条。
-	 * 判据与写法在 {@link SkiAir#applyLanding}、衰减在 {@code SkiGlide}（只在服务端写）。
-	 * 想更猛改 1.45，想几乎没有感觉改 1.10，{@code 1.0} ＝ 关闭。
+	 * 且干净落地时，水平速度 ×1.30，<b>多出来的那一份在 2 秒（40 tick）内线性衰减到 0</b>
+	 * （相当于一小段冲刺，衰退期间允许短暂超过 {@link #MAX_SPEED}）。
+	 * 判据与写法在 {@link SkiAir#applyLanding}、衰减在 {@code SkiGlide} 的<b>落地调整正账本</b>
+	 * （{@code LANDING_ADJUST_TICKS}；惩罚是同一套的负账本，各自只差一个符号与倍率）。
+	 * 想更猛改 1.45，想几乎没有感觉改 1.10，{@code 1.0} ＝ 关闭；游戏内「空翻成功奖励」开关也能整份关掉。
 	 */
 	private static final double FLIP_LANDING_BOOST = 1.30D;
 
