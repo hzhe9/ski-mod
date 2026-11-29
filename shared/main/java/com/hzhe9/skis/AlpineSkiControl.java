@@ -5,6 +5,7 @@ import com.hzhe9.skis.util.IdMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import com.hzhe9.skis.util.SkiKeys;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -27,17 +28,24 @@ import net.minecraft.world.phys.Vec3;
  * <b>A / D 有输入的那一 tick 不追视角</b>（口径见 {@link #turnTowardView} 的 javadoc）：W 与 A / D 同时按
  * 两个都要生效 —— W 照旧前进，转向交给 A / D；追视角 4.8°/tick 比 A / D 的 4.0°/tick 大，一起写会互相抵消。
  *
- * <p><b>落地对齐</b>：贴地且没按 S 时，把<b>速度方向</b>朝身体前方每 tick 掰
- * {@link #ALIGN_DEGREES_PER_TICK} 度（{@link #shouldAlignOnGround} / {@link #alignVelocity}，
- * 由 {@link SkiGlide} 的双板分支调用）—— 转完身落地，方向立刻跟上，不靠 {@code GlideSteering.steer} 慢慢摆。
+ * <p><b>落地 / 转向 / 撞墙全走同一套回正</b>：贴地且没按 S 时，把<b>速度方向</b>朝<b>身体轴线</b>
+ * （前 / 后两侧里离当前速度更近的那一例）每 tick 限幅转一步（{@link #shouldAlignOnGround} /
+ * {@link #alignVelocity}，由 {@link SkiGlide} 的双板分支在整 tick <b>最后一个</b>写速度的位置调用）——
+ * 转完身落地，方向立刻跟上，不靠 {@code GlideSteering.steer} 慢慢摆。
+ * 步长 ＝ {@code min(ALIGN_MAX_STEP_DEGREES 45°, max(ALIGN_DEGREES_PER_TICK 5.0°, |本 tick 身体转角|))}，
+ * 与单板同一构造：速度每 tick <b>至少</b>追上身体转过的量，所以<b>永不落后于身体</b>；身体没转的 tick 退回
+ * 5.0°/tick（90°/s，180° 需 36 tick ＝ 1.8 s）。双向对齐是<b>为了倒滑</b>：双板能滑得与身体反着来（倒滑），
+ * 只认「身体前方」会在松手那一刻把倒滑拽正；换侧要当前侧残差超过 {@link #ALIGN_SIDE_SWITCH_DEGREES} 120°
+ * 才翻，侧滑（残差 ≈ 90°）时不会两侧来回翻，见该常量的 javadoc。
  *
- * <p><b>转向期间速度方向由身体朝向推导</b>（{@link #alignTurnHeading}）：只要这一 tick {@code BODY_YAW}
- * 真的被 {@link #turnBody} / {@link #turnTowardView} 转过，整 tick 末尾就把水平速度方向<b>直接写成</b>
- * 「入弯方向角 + 身体累计转角」—— 模型转多少、速度方向就转多少。上面那条 {@code alignVelocity} 是 9°/tick 的
- * <b>限幅趋近</b>，空中 / 按 S 时干脆不跑，所以只靠它速度会落后于身体；末尾这一道锁定把偏角钉在「入弯时的
- * 身体−速度偏角」上，不再逐 tick 拉大。<b>只在地面上生效</b>：空中身体照旧能转，但速度方向由惯性保持、
- * 一点都不改（不然下落加速会沿转身后的新朝向叠加）。<b>与单板的 {@code SnowboardControl#alignCarveHeading}
- * 完全独立</b>（各一套表、各一个方法，互相不借用）。
+ * <p><b>为什么只有这一套（「转向期间由身体朝向推导」那套已删除）</b>：旧版另有一道只在整 tick 末尾跑的写入
+ * （{@code TURN_HEADING} / {@code TURN_YAW0} 两张入弯表）—— 只要这一 tick 身体真的被 {@link #turnBody} /
+ * {@link #turnTowardView} 转过，就把水平速度方向<b>直接写成</b>「入弯方向角 + 身体累计转角」，比 5.0°/tick
+ * 的限幅式快。于是同一段弯里同时存在两种速率：身体还在追视角时它把方向瞬间钉平，身体一停下来就掉回限幅式 ——
+ * 两套之间的<b>接缝就是落地手感的差</b>（坡上落地那一瞬方向跟得死，平地上要滑一段才跟）。现在只剩限幅式一种：
+ * 「速度不落后于身体」由 max 步长（步长至少等于本 tick 身体转角）保证，不需要「入弯方向角 / 入弯朝向」这类
+ * 跨 tick 基准，撞墙、蹭墙、从任意角度起弯也都不用特殊处理。<b>与单板的
+ * {@code SnowboardControl#alignCarveHeading} 完全独立</b>（各一套表、各一个方法，互相不借用）。
  *
  * <p><b>视角</b>：<b>不限位</b>（与单板同一套，见 {@code client/SkiViewSmoothing}）—— 鼠标能转满一圈、背后也能看。
  * <b>按 A / D 转身时视角跟着转同样多</b>（同速同向，见上），其它时候视角在世界坐标里不动、身体在下面转。
@@ -53,7 +61,8 @@ public final class AlpineSkiControl {
 	/**
 	 * 双板：按住 A / D 时每 tick 转身体多少度（<b>4.0</b>°/tick ＝ 80°/s，转满 180° 需 45 tick ＝ 2.25 s）。
 	 * 8.0 → 4.5 → 3.5 → 2.0（用户 2026-10-31 要「再慢一档」）→ <b>4.0</b>。
-	 * 速度方向由 {@link #alignTurnHeading} 从身体推导，所以模型慢多少、速度方向就慢多少。
+	 * 速度方向由 {@link #alignVelocity} 以限幅式追（步长 max(5.0°, |本 tick 转角|)），所以模型每 tick
+	 * 转多少，速度方向至少追上多少。
 	 *
 	 * <p><b>2.0 → 4.0 是按「每端各跑一次」重新标定</b>（见 {@link #table}）：这个常量是<b>累加型</b>
 	 * 的每 tick 固定步长，拆表前单机里客户端与服务端各减一次 2.0（同一张 {@code BODY_YAW} 每 tick 走 4.0），
@@ -177,40 +186,18 @@ public final class AlpineSkiControl {
 	 */
 	private static final IdMap<Float> TURN_LEAN_LAST_YAW = new IdMap<>();
 
-	/** 本 tick 的 bodyYaw 与上一次 {@link #alignTurnHeading} 相比变化小于它 → 这一 tick 没在转向。 */
-	private static final float TURN_EPS_DEGREES = 1.0E-4F;
-
 	/**
-	 * <b>服务端</b>那张表：实体 id → <b>入弯（开始转向）时的水平速度方向角</b>（度，{@code atan2(-x, z)} 口径 ——
-	 * 与 {@link #alignVelocity} 同一套参数化）。
+	 * <b>本 tick 的身体转角</b>（度，带符号）：{@link #turnBody} / {@link #turnTowardView} 每 tick 实际写进
+	 * {@code BODY_YAW} 的量，没转写 0（两端各一张，见 {@link #table}）。
 	 *
-	 * <p>转向期间速度方向<b>不再靠每 tick 增量维持</b>（{@link #alignVelocity} 是 9°/tick 的限幅趋近，
-	 * 空中 / 按 S 时干脆不跑，累计下来速度越来越落后于身体），而是每 tick 用它 + 身体累计转角<b>直接算出来</b>。
-	 * 退出转向就清掉。<b>双板专属</b>，与单板的 {@code CARVE_*} 各一份、互不相干。
-	 *
-	 * <p>这张表只在 {@link #alignTurnHeading}（服务端）里读写 —— 单机里也只有一次写入，所以<b>不翻倍</b>。
+	 * <p><b>只有一个消费方</b>：{@link #alignVelocity} 算回正的步长 —— 步长取
+	 * {@code max(ALIGN_DEGREES_PER_TICK 5.0, |这个值|)}，于是「速度永不落后于身体」由构造保证（身体这一 tick
+	 * 转了 8°，速度这一 tick 就至少能转 8°）。<b>与单板的 {@code TURN_STEP_*} 各一套、不共用表</b>
+	 * （单板那两张在 {@link SnowboardControl} 里，由 {@code applyCarve} 写）。
 	 */
-	private static final IdMap<Double> TURN_HEADING_SERVER = new IdMap<>();
-	/** <b>客户端</b>那张表：同一份语义，见 {@link #table}。 */
-	private static final IdMap<Double> TURN_HEADING_CLIENT = new IdMap<>();
-	/**
-	 * <b>服务端</b>那张表：实体 id → <b>入弯时的身体朝向</b>（度，{@link #BODY_YAW_SERVER} 的那个 yaw）。
-	 * 期望速度方向 = {@link #TURN_HEADING_SERVER} + ({@code BODY_YAW 现在 − 它})，所以「身体转多少、速度就转多少」；
-	 * 两者之差就是<b>入弯那一刻固有的「身体−速度」偏角</b>，整段弯保持不变。
-	 */
-	private static final IdMap<Float> TURN_YAW0_SERVER = new IdMap<>();
-	/** <b>客户端</b>那张表：同一份语义，见 {@link #table}。 */
-	private static final IdMap<Float> TURN_YAW0_CLIENT = new IdMap<>();
-	/**
-	 * <b>服务端</b>那张表：实体 id → <b>上一次 tick 结束时的 bodyYaw</b>（{@link #alignTurnHeading} 每次跑都刷新）。
-	 *
-	 * <p>「这一 tick 到底有没有在转向」就看 {@code BODY_YAW 现在} 与它的差：{@link #turnBody} /
-	 * {@link #turnTowardView} 真的转过才说明在转（A / D 按下一定转；按 W 且朝视角还有残差才转）。
-	 * 不靠那两个方法打标记 —— 客户端与服务端都会在 tick 里写自己的 {@code BODY_YAW}，比对<b>实际写入量</b>才准。
-	 */
-	private static final IdMap<Float> TURN_LAST_YAW_SERVER = new IdMap<>();
-	/** <b>客户端</b>那张表：同一份语义，见 {@link #table}。 */
-	private static final IdMap<Float> TURN_LAST_YAW_CLIENT = new IdMap<>();
+	private static final IdMap<Float> TURN_STEP_CLIENT = new IdMap<>();
+	/** <b>服务端</b>那张表：同一份语义，见 {@link #table}。 */
+	private static final IdMap<Float> TURN_STEP_SERVER = new IdMap<>();
 
 	/**
 	 * 下落加速的基数：每下落 1 格加多少。
@@ -349,18 +336,72 @@ public final class AlpineSkiControl {
 	private static final double BRAKE_MIN_ALIGN = 0.3D;
 
 	/**
-	 * <b>双板落地对齐的速度方向步长</b>（度/tick）：贴地后把水平速度的<b>方向</b>朝身体前方
-	 * 每 tick 最多掰这么多度 —— <b>13.5°/tick ≈ 270°/s，落地后一两个 tick 就把速度方向掰到朝向上</b>
-	 * （转完身落地不再「方向不跟、不跟手」）；180° 背身约 14 tick ≈ 0.7 s。
+	 * <b>双板落地对齐的速度方向步长</b>（度/tick）：贴地后把水平速度的<b>方向</b>朝<b>身体轴线</b>
+	 * 每 tick 最多掰这么多度 —— <b>5.0°/tick</b>（90°/s；180° 需 36 tick ＝ 1.8 s）。
+	 *
+	 * <p>目标不再是「身体前方」而是<b>身体轴线取近侧</b>（{@link #alignVelocity}：前 ＝ {@code BODY_YAW}、
+	 * 后 ＝ {@code BODY_YAW + 180}，取离当前速度更近的那一例，换侧要当前侧残差超过
+	 * {@link #ALIGN_SIDE_SWITCH_DEGREES} 120° 才翻）—— <b>双板能倒滑</b>，倒着滑松手不会被拽正。
+	 * 锁侧后残差恒 ≤ 120°，5.0°/tick 下最坏 120° 要 24 tick ＝ 1.2 s 就贴上身体轴线
+	 * （常见情形残差 ≤ 90° 时 18 tick ＝ 0.9 s；180° 需 36 tick ＝ 1.8 s）。
+	 *
+	 * <p>13.5 → <b>5.0</b>（与 26.2 准绳一致）：这个数是<b>下限</b>，真正的步长是
+	 * {@code min(ALIGN_MAX_STEP_DEGREES 45°, max(本常量, |本 tick 身体转角|))} —— 身体在转的那几 tick
+	 * 速度跟着身体转多少就转多少，只有身体没转时才退回 5.0°/tick。旧版 13.5°/tick 是另一套「入弯方向角推导」
+	 * 的兜底值（那套已删），留着会让身体静止时速度也一 tick 扫 270°，看着像被就地掰正。
 	 *
 	 * <p>只转方向、不动大小；按 S（刹车 / 倒滑）那一 tick 不对齐（见 {@link #shouldAlignOnGround}）。
-	 * 调手感：调「落地后方向跟上得多快」—— 270°/s 是「立刻跟上但不闪」的档；嫌跳改 10、嫌拖改 18。
+	 * 调手感：调「落地后方向跟上得多快」；单板那一侧是 {@code SnowboardControl} 的
+	 * {@code ALIGN_BASE_DEGREES_PER_TICK}（5.0，<b>两块板各一个常量、互不影响</b>，数值统一但不要合并）。
 	 *
 	 * <p><b>只服务双板</b>：单板有自己的一份基准步长，见 {@code SnowboardControl} 的
 	 * {@code ALIGN_BASE_DEGREES_PER_TICK}（那边自己读、不再借用这个常量）。这里保留包内可见性
 	 * 只是不给 {@code private}，改这个数<b>只影响双板</b>。
 	 */
-	static final double ALIGN_DEGREES_PER_TICK = 13.5D;
+	static final double ALIGN_DEGREES_PER_TICK = 5.0D;
+
+	/**
+	 * <b>双板对齐目标的换侧阈值</b>（度，<b>120.0</b>）：{@link #alignVelocity} 的目标是「身体轴线取近侧」
+	 * （前 ＝ {@code BODY_YAW}、后 ＝ {@code BODY_YAW + 180}），而两侧的分界就在残差 90° ——
+	 * 侧着滑（速度与身体轴垂直）时两侧距离几乎相等，逐 tick 取近侧会让目标在 0° 与 180° 之间来回翻、
+	 * 速度方向跟着抖。
+	 *
+	 * <p><b>规则（两侧对称）</b>：已经锁过一侧时，<b>只有当前侧的残差绝对值超过这个角才翻到另一侧</b>
+	 * （等价于「另一侧必须已经近到 &lt; 180° − 120° ＝ 60°」）；<b>没锁过侧</b>（刚上板 / 刚清表）仍直接取近的那侧
+	 * （残差 ≤ 90° 取前，否则取后）。正滑与倒滑用同一条阈值。
+	 *
+	 * <p><b>已知副作用：90°–120° 这一段是「往回拽」</b>。偏角落在 90°–120° 之间时当前侧残差仍 ≤ 120°、
+	 * <b>不翻侧</b>，速度方向于是沿长弧往<b>原侧</b>回正 —— 手感是「被往回拽」，而不是「直接变倒滑」。
+	 * 想更早变倒滑就调小（90° 附近＝一过中线就翻），想更顽固就调大。
+	 */
+	static final double ALIGN_SIDE_SWITCH_DEGREES = 120.0D;
+
+	/**
+	 * <b>双板回正的硬上限</b>（度 / tick，<b>45.0</b>）：{@link #alignVelocity} 的步长先取
+	 * {@code max(ALIGN_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}，再夹到本值。
+	 *
+	 * <p>残差最多 180°，单步必须 &lt; 90° 才能保证 {@link Mth#wrapDegrees} 取的一定是短弧；45° 远大于现在实际
+	 * 可能的步长（双板每 tick 身体转角上限是 {@link #TURN_RATE_DEGREES} 5.0，W 追视角
+	 * {@link #VIEW_TURN_RATE_DEGREES} 4.8 与它互斥，两者不会相加），所以正常滑行永远碰不到它，纯粹是兜底 ——
+	 * 与单板 {@code ALIGN_MAX_STEP_DEGREES} 同值同构造，但<b>各一个常量</b>（改一块不动另一块）。
+	 */
+	private static final float ALIGN_MAX_STEP_DEGREES = 45.0F;
+
+	/**
+	 * <b>回正的死区</b>（度，<b>0.05</b>）：{@link #alignVelocity} 里角差小于它就当已经对上 ——
+	 * <b>不写速度、不置 {@code hurtMarked}</b>（既防抖，也防每 tick 多发一份整份速度包）。
+	 *
+	 * <p>已经对齐时少一份同步，旋转量与改前不可分辨（0.05° 在 0.55 格/tick 下每 tick 只差不到 0.001 格位移，
+	 * 远在客户端移动预测的容差里）。<b>与单板 {@code SkiGlide.ALIGN_DEAD_ZONE_DEGREES} 同值</b>
+	 * （数值统一，但那一个在两块板共用的核心 {@code rotateHorizontalToward} 里；1.20.1 没有那个核心，
+	 * 这里在本地复写同一份数学，所以各一个常量）。
+	 */
+	private static final float ALIGN_DEAD_ZONE_DEGREES = 0.05F;
+
+	/** <b>客户端</b>那张表：实体 id → 对齐目标落在身体轴线的哪一侧（{@code +1} ＝ 前 / {@code -1} ＝ 后）。 */
+	private static final IdMap<Float> ALIGN_SIDE_CLIENT = new IdMap<>();
+	/** <b>服务端</b>那张表：同一份语义（为什么分两份见 {@link #table}）；与 {@link #BODY_YAW_CLIENT} 同生命周期。 */
+	private static final IdMap<Float> ALIGN_SIDE_SERVER = new IdMap<>();
 
 	private AlpineSkiControl() {
 	}
@@ -377,7 +418,6 @@ public final class AlpineSkiControl {
 	 * <p><b>常量按「每端各跑一次」标定</b>：拆开后单机每 tick 只有一次写入，所以累加型 / 饱和步长型的
 	 * {@link #TURN_RATE_DEGREES} 与 {@link #VIEW_TURN_RATE_DEGREES} 都 ×2，
 	 * 单机逐 tick 与拆表前相同、专用服务器终于和单机一致。只在一端跑的
-	 * {@code TURN_HEADING / TURN_YAW0 / TURN_LAST_YAW}（{@link #alignTurnHeading}）与
 	 * {@link #ALIGN_DEGREES_PER_TICK}（{@link #alignVelocity}）<b>不翻倍</b>。
 	 *
 	 * @param clientSide {@code true} ＝ 客户端那一份、{@code false} ＝ 服务端那一份
@@ -416,10 +456,16 @@ public final class AlpineSkiControl {
 	public static float turnBody(int entityId, float fallback, double side, boolean clientSide) {
 		IdMap<Float> bodyYaw = table(BODY_YAW_CLIENT, BODY_YAW_SERVER, clientSide);
 		if (SkiAir.isStunned(entityId)) {
-			return bodyYaw.getOrDefault(entityId, fallback);   // 硬着陆失控：A / D 不再转身体
+			// 硬着陆失控：A / D 不再转身体；本 tick 转角记 0（回正步长不该被上一段的转角抬高）
+			table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).put(entityId, 0.0F);
+			return bodyYaw.getOrDefault(entityId, fallback);
 		}
-		float yaw = bodyYaw.getOrDefault(entityId, fallback) - (float) side * TURN_RATE_DEGREES;
+		float before = bodyYaw.getOrDefault(entityId, fallback);
+		float yaw = before - (float) side * TURN_RATE_DEGREES;
 		bodyYaw.put(entityId, yaw);
+		// 把<b>本 tick 实际写入量</b>记下来（side = 0 时是 0）：alignVelocity 用它抬回正步长，
+		// 保证速度不落后于身体（见 TURN_STEP_* 表）。
+		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).put(entityId, Mth.wrapDegrees(yaw - before));
 		return yaw;
 	}
 
@@ -456,6 +502,8 @@ public final class AlpineSkiControl {
 		float step = Mth.clamp(delta, -VIEW_TURN_RATE_DEGREES, VIEW_TURN_RATE_DEGREES);
 		yaw += step;
 		bodyYaw.put(entityId, yaw);
+		// 覆写本 tick 转角（调用顺序：先 turnBody 再这里）：回正步长的 max 用它
+		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).put(entityId, step);
 		return yaw;
 	}
 
@@ -468,10 +516,11 @@ public final class AlpineSkiControl {
 	 */
 	public static void forgetBody(int entityId, boolean clientSide) {
 		table(BODY_YAW_CLIENT, BODY_YAW_SERVER, clientSide).remove(entityId);
-		// 转向推导的三份状态一起清：脱板 / 换板之后不能拿着上一段弯的入弯方向继续算
-		table(TURN_HEADING_CLIENT, TURN_HEADING_SERVER, clientSide).remove(entityId);
-		table(TURN_YAW0_CLIENT, TURN_YAW0_SERVER, clientSide).remove(entityId);
-		table(TURN_LAST_YAW_CLIENT, TURN_LAST_YAW_SERVER, clientSide).remove(entityId);
+		// 对齐目标落在身体轴线哪一侧（前 / 后）：脱板 / 换板之后重新按当时的速度方向取近侧，
+		// 不带着上一段的符号 —— 再穿板时身体可能已经被重锁成反方向
+		table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).remove(entityId);
+		// 本 tick 身体转角（回正步长用）一起清：脱板 / 换板之后不能拿着上一段滑行的转角当这一 tick 的
+		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).remove(entityId);
 		// 侧倾系数与「上一 tick 的 body yaw」（都是客户端单份，见 TURN_LEAN / TURN_LEAN_LAST_YAW）：
 		// 脱板 / 换板 / 换飞行立刻回站姿，同时把 yaw 基准丢掉 —— 再穿板时 yaw 会被重锁成别的值，
 		// 留着旧基准会在重锁那一 tick 算出一个大跳变、躯干凭空抽一下
@@ -493,9 +542,8 @@ public final class AlpineSkiControl {
 	 */
 	public static void forgetBodyAll(boolean clientSide) {
 		table(BODY_YAW_CLIENT, BODY_YAW_SERVER, clientSide).clear();
-		table(TURN_HEADING_CLIENT, TURN_HEADING_SERVER, clientSide).clear();
-		table(TURN_YAW0_CLIENT, TURN_YAW0_SERVER, clientSide).clear();
-		table(TURN_LAST_YAW_CLIENT, TURN_LAST_YAW_SERVER, clientSide).clear();
+		table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).clear();
+		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).clear();
 		TURN_LEAN.clear();
 		TURN_LEAN_LAST_YAW.clear();
 	}
@@ -688,147 +736,174 @@ public final class AlpineSkiControl {
 	// ---------------------------------------------------------------- 落地对齐（双板专用）
 
 	/**
-	 * <b>这一 tick 要不要做「贴地对齐」</b>（双板专用，由 {@link SkiGlide} 的双板分支调用）：
+	 * <b>这一 tick 要不要做「贴地对齐」</b>（双板专用，判据<b>只有这一份</b>）：{@link #shouldAlignOnGround}
+	 * 与 {@link #alignVelocity(Entity, SkiKeys)} 自己都走这里。
 	 *
 	 * <ol>
-	 *   <li>{@code player.onGround()} —— 只有贴地才掰方向（空中改速度方向会把人「拽」着走）；</li>
+	 *   <li>{@code SkiAir.isStunned(entity.getId())} —— 硬着陆失控时跳闸（那张表两端各一份，
+	 *       {@code isStunned} 内部两张都查，所以这里直接传 id 就够）；</li>
+	 *   <li>{@code entity.onGround()} —— 只有贴地才掰方向（空中改速度方向会把人「拽」着走）。
+	 *       1.20.1 没有 26.2 的 {@code SkiGlide#isNearGroundForSpeed} / {@code isAgainstWall}
+	 *       （那两个是 26.2 分支后加的共用骨架），所以这里保持 1.20.1 原有的「贴地」口径，
+	 *       顶墙那一条也一并没有 —— <b>不改与本任务无关的物理判据</b>；</li>
 	 *   <li><b>没按 S</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
 	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；</li>
 	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向。</li>
 	 * </ol>
 	 */
-	public static boolean shouldAlignOnGround(ServerPlayer player, SkiKeys input) {
-		if (SkiAir.isStunned(player.getId())) {
+	private static boolean canAlignOnGround(Entity entity, SkiKeys input) {
+		if (SkiAir.isStunned(entity.getId())) {
 			return false;   // 硬着陆失控：落地对齐也跳闸（不另开写速度的点）
 		}
-		if (!player.onGround()) {
+		if (!entity.onGround()) {
 			return false;
 		}
 		if (input != null && input.backward()) {
 			return false;
 		}
-		Vec3 motion = player.getDeltaMovement();
+		Vec3 motion = entity.getDeltaMovement();
 		return motion.x * motion.x + motion.z * motion.z > 1.0E-4D;
 	}
 
 	/**
-	 * <b>贴地对齐</b>：把水平速度的<b>方向</b>朝身体前方（{@code BODY_YAW}，拿不到锁时用玩家 yaw 兜底）
-	 * 转 {@code min(|残差|, ALIGN_DEGREES_PER_TICK)} 度 —— <b>只改方向、大小一点不动</b>
-	 * （绕 Y 旋转水平分量，{@code y} 原样保留），写回 {@code setDeltaMovement} 并置
-	 * {@code hurtMarked = true}（不置会被客户端的移动预测抹掉）。
+	 * <b>这一 tick 要不要做「贴地对齐」</b>（服务端包装；判据见 {@link #canAlignOnGround}）。
 	 *
-	 * <p>残差用 {@link Mth#wrapDegrees(float)} 算（−180…180），所以「已经转过身」时也是走<b>短的那条</b>弧、
-	 * 不会绕远路；每 tick 只转 {@link #ALIGN_DEGREES_PER_TICK} 13.5° ≈ 270°/s，落地后一两个 tick 就朝上。
-	 * 方向角与 {@code BODY_YAW} 同一套参数化：{@code 方向角 = atan2(−x, z)}，yaw 增大 ＝ 向右转
-	 * （与 {@code SnowboardControl#rotateVelocity} 的旋转公式一致）。
+	 * <p>跟 {@link #alignVelocity(Entity, SkiKeys)} 内部那道判据<b>一模一样</b>，所以「先问再调」与
+	 * 「直接调」等价：{@code alignVelocity} 自己也会判一遍。
+	 */
+	public static boolean shouldAlignOnGround(ServerPlayer player, SkiKeys input) {
+		return canAlignOnGround(player, input);
+	}
+
+	/**
+	 * <b>贴地对齐（两端各跑一遍）</b>：把水平速度的<b>方向</b>朝<b>身体轴线</b>转
+	 * {@code min(|残差|, min(ALIGN_MAX_STEP_DEGREES 45°, max(ALIGN_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)))} 度
+	 * —— <b>只改方向、大小一点不动</b>（绕 Y 旋转水平分量，{@code y} 原样保留），写回
+	 * {@code setDeltaMovement} 并置 {@code hurtMarked = true}（服务端不置会被客户端的移动预测抹掉；
+	 * 客户端不置则服务端那边不知道速度变了）。
 	 *
-	 * <p>判定在 {@link #shouldAlignOnGround}；本方法只做旋转，不判条件、也不动动量。
+	 * <p><b>目标 ＝ 身体轴线取近侧（双板能倒滑）</b>：身体轴线的两例是前 ＝ {@code BODY_YAW}（拿不到锁时用
+	 * 实体 yaw 兜底）、后 ＝ {@code BODY_YAW + 180}；由 {@link #alignSide} 决定这一 tick 落在哪一侧 ——
+	 * 没锁过侧时取<b>更近的那一例</b>，倒着滑时目标是「身体后方」＝ 与速度同向，松手不会被拽正。
+	 * <b>换侧要当前侧残差超过 {@link #ALIGN_SIDE_SWITCH_DEGREES} 120° 才翻</b>，侧滑（残差 ≈ 90°）时
+	 * 不会逐 tick 来回翻。
+	 *
+	 * <p><b>数学核心是 {@link #rotateHorizontalToward}</b>（26.2 里那份在 {@code SkiGlide} 的共用骨架里，
+	 * 1.20.1 分叉没有它 —— 这里在本地复写同一份语义）：残差用 {@link Mth#wrapDegrees(float)} 取最短弧、
+	 * 夹到本 tick 的步长、绕 Y 旋转水平分量、写回并置 {@code hurtMarked}，角差小于
+	 * {@link #ALIGN_DEAD_ZONE_DEGREES} 0.05° 就当已对上（不写、不发包）。
+	 *
+	 * <p><b>角度换算</b>：{@code BODY_YAW} 是 {@code atan2(−x, z)} 口径（yaw 增大 ＝ 向右转），
+	 * 核心用的是 {@code atan2(z, x)}，两者差恒定 90°，所以目标角传 {@code yaw + 90}。
+	 *
+	 * <p><b>服务端与客户端各跑一遍</b>（{@link SkiGlide} 的双板分支 + 客户端 {@code LocalPlayer#aiStep} HEAD，
+	 * 客户端只对<b>本机玩家</b>跑；与单板 {@code SnowboardControl#alignCarveHeading} 同一做法）：
+	 * 1.20.1 的位置是<b>客户端权威</b>，真正决定位移的是客户端自己的速度；服务端的速度写入要靠
+	 * {@code hurtMarked} → {@code ClientboundSetEntityMotionPacket} 才传得下去，而这个包只在服务端算出误差
+	 * 时才发 —— 客户端撞墙把方向裁歪后服务端那边没有误差、不发包，歪方向就永远没人掰。
+	 * 两端只读<b>各自</b>那张 {@code BODY_YAW}（{@code entity.level().isClientSide()} 选表），
+	 * 所以不会互相读错、也不会互相抵消：每端每实体每 tick 只跑这一次。
+	 */
+	public static void alignVelocity(Entity entity, SkiKeys input) {
+		if (!canAlignOnGround(entity, input)) {
+			return;
+		}
+		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
+		float yaw = bodyYaw(entity.getId(), entity.getYRot(), clientSide);   // 每端读自己那张表
+		float targetYaw = alignSide(entity, yaw, clientSide) > 0.0F ? yaw : yaw + 180.0F;   // 身体轴线取近侧
+		// 步长：基准 5.0°/tick，再让「速度不能落后于身体」兜底（max，与本 tick 身体实际转角比），
+		// 最后夹到单次不越过半圈的硬上限 45°。转角由 turnBody / turnTowardView 写进 TURN_STEP_*。
+		float bodyTurn = Math.abs(table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide)
+				.getOrDefault(entity.getId(), 0.0F));
+		float maxStep = Math.min(ALIGN_MAX_STEP_DEGREES,
+				(float) Math.max(ALIGN_DEGREES_PER_TICK, bodyTurn));
+		// yaw 是 atan2(−x, z) 口径、核心吃 atan2(z, x)：加 90° 换算（残差与旋转量完全等价）
+		rotateHorizontalToward(entity, targetYaw + 90.0F, maxStep);
+	}
+
+	/**
+	 * <b>贴地对齐（服务端薄包装）</b>：{@link SkiGlide} 的双板分支用它（输入取 {@link PlayerInput#get}
+	 * 的按键快照），实际实现是 {@link #alignVelocity(Entity, SkiKeys)} —— 判据、限幅步长、
+	 * {@code hurtMarked} 全在同一份里。
 	 */
 	public static void alignVelocity(ServerPlayer player) {
-		Vec3 motion = player.getDeltaMovement();
-		double speedSqr = motion.x * motion.x + motion.z * motion.z;
-		if (speedSqr <= 1.0E-4D) {
-			return;   // 没速度可掰
+		alignVelocity(player, PlayerInput.get(player));
+	}
+
+	/**
+	 * <b>这一 tick 对齐到身体轴线的哪一侧</b>（{@link #alignVelocity} 的唯一目标角来源）。
+	 *
+	 * <p>两个残差：朝前 ＝ {@code |wrapDegrees(BODY_YAW − 速度方向角)|}（0…180），朝后 ＝ 180 − 它 ——
+	 * 角度都按 {@code atan2(−x, z)} 口径（与 {@code BODY_YAW} 同一套，yaw 增大 ＝ 向右转）。
+	 * <b>没存过侧别</b> ⇒ 直接取残差小的那侧（残差 ≤ 90° 取前，否则取后）；<b>已经存过</b> ⇒
+	 * 只有<b>当前侧残差绝对值超过 {@link #ALIGN_SIDE_SWITCH_DEGREES} 120°</b> 才翻
+	 * （等价于另一侧已近到 &lt; 60°）。
+	 *
+	 * <p>读写的表按端分开（{@link #ALIGN_SIDE_CLIENT} / {@link #ALIGN_SIDE_SERVER}，见 {@link #table}），
+	 * 与 {@code BODY_YAW} 同生命周期、由 {@link #forgetBody} / {@link #forgetBodyAll} 一起清 —— 不另开清理点。
+	 * 这一份只是「上一 tick 选了哪侧」的锁存值，每端每实体每 tick 只写一次，所以不属于翻倍清单。
+	 *
+	 * @return {@code +1} ＝ 身体前方（{@code BODY_YAW}）、{@code -1} ＝ 身体后方（{@code BODY_YAW + 180}）
+	 */
+	private static float alignSide(Entity entity, float yaw, boolean clientSide) {
+		IdMap<Float> sides = table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide);
+		Vec3 motion = entity.getDeltaMovement();
+		Float stored = sides.get(entity.getId());
+		if (motion.x * motion.x + motion.z * motion.z < 1.0E-6D) {
+			// 没有水平速度：没有「更近的一侧」可算，保持上一 tick 的侧别（没有就当前方）
+			return stored == null ? 1.0F : (stored > 0.0F ? 1.0F : -1.0F);
 		}
-		double current = Math.toDegrees(Math.atan2(-motion.x, motion.z));
-		float yaw = bodyYaw(player.getId(), player.getYRot(), false);   // 只在服务端跑 -> 服务端那张表
-		float residual = Mth.wrapDegrees((float) (yaw - current));
-		double step = Mth.clamp(residual, -ALIGN_DEGREES_PER_TICK, ALIGN_DEGREES_PER_TICK);
+		float speedYaw = (float) Math.toDegrees(Math.atan2(-motion.x, motion.z));
+		float forwardResidual = Math.abs(Mth.wrapDegrees(yaw - speedYaw));   // 0…180
+		float reverseResidual = 180.0F - forwardResidual;
+		float side;
+		if (stored == null) {
+			side = forwardResidual <= reverseResidual ? 1.0F : -1.0F;
+		} else {
+			float previous = stored > 0.0F ? 1.0F : -1.0F;
+			float previousResidual = previous > 0.0F ? forwardResidual : reverseResidual;
+			// 换侧：当前侧残差超过 120°（另一侧已 < 60°）才翻，否则维持原侧；
+			// 90°–120° 之间不翻，速度方向沿长弧往原侧回正（「往回拽」而不是「直接变倒滑」）
+			side = previousResidual > ALIGN_SIDE_SWITCH_DEGREES ? -previous : previous;
+		}
+		sides.put(entity.getId(), side);
+		return side;
+	}
+
+	/**
+	 * <b>把水平速度方向朝 {@code targetDegrees} 限幅转一步</b>（26.2 {@code SkiGlide#rotateHorizontalToward}
+	 * 的本地复写；1.20.1 分叉里没有那个共用核心，语义逐条照抄）：
+	 * 只改<b>方向</b>、大小与 {@code y} 都不动，写回 {@code setDeltaMovement} 并置 {@code hurtMarked = true}。
+	 *
+	 * <p>残差用 {@link Mth#wrapDegrees(float)}（−180…180，永远走短弧），夹到 {@code ±maxStepDegrees}；
+	 * 残差 ≤ {@link #ALIGN_DEAD_ZONE_DEGREES}（0.05°）时当已经对上 —— <b>不写、不发包</b>。
+	 * 没有水平速度（平方 &lt; 1e-6）也直接返回：没有方向可掰。
+	 *
+	 * @param targetDegrees 目标方向角（度，{@code atan2(z, x)} 口径）
+	 * @param maxStepDegrees 本 tick 最多转多少度（正数）
+	 * @return 这一 tick 有没有真的改过速度
+	 */
+	private static boolean rotateHorizontalToward(Entity entity, float targetDegrees, float maxStepDegrees) {
+		Vec3 motion = entity.getDeltaMovement();
+		if (motion.x * motion.x + motion.z * motion.z < 1.0E-6D) {
+			return false;   // 没有水平速度：没有方向可掰
+		}
+		float currentDegrees = (float) Math.toDegrees(Math.atan2(motion.z, motion.x));
+		float residual = Mth.wrapDegrees(targetDegrees - currentDegrees);
+		if (Math.abs(residual) <= ALIGN_DEAD_ZONE_DEGREES) {
+			return false;   // 死区：当作已对上（不写、不发包）
+		}
+		float step = maxStepDegrees > 0.0F ? Mth.clamp(residual, -maxStepDegrees, maxStepDegrees) : 0.0F;
+		if (step == 0.0F) {
+			return false;
+		}
 		double rad = Math.toRadians(step);
 		double cos = Math.cos(rad);
 		double sin = Math.sin(rad);
-		player.setDeltaMovement(motion.x * cos - motion.z * sin, motion.y, motion.z * cos + motion.x * sin);
-		player.hurtMarked = true;
-	}
-
-	// ---------------------------------------------------------------- 转向时的速度方向（双板专用）
-
-	/**
-	 * <b>转向期间速度方向由身体朝向推导</b>（双板专用，由 {@link SkiGlide} 的双板分支在整 tick
-	 * <b>最后一个</b>写速度的位置调用）：把水平速度方向<b>直接写成</b>
-	 * 「{@code TURN_HEADING}（入弯时的速度方向角）+ 身体累计转角」，大小与 {@code y} 都不动。
-	 *
-	 * <p><b>贴地才重写速度方向</b>：{@code !player.onGround()} 时本方法<b>直接返回</b>，只转身体 / 视角，
-	 * 速度方向由惯性保持（空中转身不掰速度 —— 否则下落加速会沿新朝向叠加，人物在空中一转身，落点就跟着偏）；
-	 * 空中这一 tick 连同 {@code TURN_HEADING} / {@code TURN_YAW0} 两份入弯记录一起清掉，
-	 * 免得落地那一 tick 把空中累计的转角一次性算进速度方向、猛地一扭。
-	 *
-	 * <p>为什么要这一道：{@link #alignVelocity} 是 9°/tick 的限幅趋近，而且只在「贴地 + 没按 S」时跑
-	 * （{@link #shouldAlignOnGround}），空中 / 刹车时速度方向<b>一点都不转</b>；{@code GlideSteering.steer}
-	 * 那条 0.2 的 lerp 又是另一套节奏。于是同一段转里模型转了 180°、速度才转 150°，两条路各按各的速率走。
-	 * 改成推导式之后，两者之差只剩<b>入弯那一刻固有的「身体−速度」偏角</b>，整段弯不变。
-	 *
-	 * <p>口径（每 tick 一次）：
-	 * <ul>
-	 *   <li><b>判定在不在转向</b>：拿 {@code BODY_YAW 现在} 与上一次调用时记下的 {@code TURN_LAST_YAW}
-	 *       比 —— {@link #turnBody} / {@link #turnTowardView} 这一 tick 真的转过才算（A / D 按下一定转；
-	 *       按 W 且朝视角还有残差才转）；没转就把 {@code TURN_HEADING} / {@code TURN_YAW0} 一起清掉；</li>
-	 *   <li><b>入弯那一 tick</b>：记下当前速度方向角（{@code atan2(-x, z)}，与 {@link #alignVelocity}
-	 *       同一套参数化）与当前 bodyYaw，本 tick 不改速度（off = 0）；</li>
-	 *   <li><b>持续期间</b>：{@code off = wrapDegrees(bodyYawNow − TURN_YAW0)}，
-	 *       期望方向角 {@code = wrapDegrees(TURN_HEADING + off)}，水平分量按这个角重写；</li>
-	 *   <li>与当前速度差 &gt; {@code 1e-4} 才 {@code setDeltaMovement} 并 {@code hurtMarked = true}
-	 *       （客户端才吃得到）。</li>
-	 * </ul>
-	 *
-	 * <p>只改方向，不改大小、不改 y，也不碰动量；{@link #alignVelocity} / {@code GlideSteering.steer} /
-	 * {@code desiredDirection} 的判据一个没动 —— 转向期间它们写的方向被这里覆盖只是<b>自然结果</b>。
-	 * <b>与单板的 {@code SnowboardControl#alignCarveHeading} 各写一套，不共用表、不共用方法。</b>
-	 */
-	public static void alignTurnHeading(ServerPlayer player) {
-		int entityId = player.getId();
-		// 只在服务端跑（SkiGlide）-> 全部走服务端那套表；这三份都是「写一次值」型的推导状态，
-		// 单机里也只有这一次写入，所以不属于翻倍清单
-		IdMap<Double> headings = table(TURN_HEADING_CLIENT, TURN_HEADING_SERVER, false);
-		IdMap<Float> yaw0s = table(TURN_YAW0_CLIENT, TURN_YAW0_SERVER, false);
-		IdMap<Float> lastYaws = table(TURN_LAST_YAW_CLIENT, TURN_LAST_YAW_SERVER, false);
-		Vec3 motion = player.getDeltaMovement();
-		Vec3 horizontal = new Vec3(motion.x, 0.0D, motion.z);
-		double speed = horizontal.length();
-
-		if (!player.onGround()) {
-			// 空中：只转身体与视角，速度方向不动。两份入弯记录一起清 —— 否则空中转完再落地，
-			// 会在落地那一 tick 把空中累计的转角一次性算进速度方向，速度猛地一扭。
-			// 下落加速（trackDescent）是沿当前速度方向叠加的，速度方向若跟着身体走，
-			// 下落加速就会沿「新朝向」叠加 —— 这就是「空中转身改了速度方向」的观感来源。
-			headings.remove(entityId);
-			yaw0s.remove(entityId);
-			return;
-		}
-
-		float yawNow = bodyYaw(entityId, player.getYRot(), false);
-		Float lastYaw = lastYaws.put(entityId, yawNow);   // 记下本 tick 结束时的朝向，供下一 tick 比对
-		boolean turning = lastYaw != null
-				&& Math.abs(Mth.wrapDegrees(yawNow - lastYaw)) > TURN_EPS_DEGREES;
-
-		if (!turning) {
-			// 这一 tick 身体没动：退出转向，入弯记录一起清，下一段弯重新记
-			headings.remove(entityId);
-			yaw0s.remove(entityId);
-			return;
-		}
-		if (speed < 1.0E-6D) {
-			return;   // 速度几乎为 0：没有方向可推导（身体照旧转，下一 tick 有速度了再记 / 再锁）
-		}
-
-		Double heading = headings.get(entityId);
-		Float yaw0 = yaw0s.get(entityId);
-		if (heading == null || yaw0 == null) {
-			// 入弯这一 tick：记下速度方向角与当时的 bodyYaw。本 tick 期望方向 == 当前方向，不必写。
-			headings.put(entityId, Math.toDegrees(Math.atan2(-horizontal.x, horizontal.z)));
-			yaw0s.put(entityId, yawNow);
-			return;
-		}
-
-		double off = Mth.wrapDegrees(yawNow - yaw0);                  // 身体从入弯到现在累计转了多少度
-		double wantDeg = Mth.wrapDegrees((float) (heading + off));    // 期望方向角（度，atan2(-x, z) 口径）
-		double wantRad = Math.toRadians(wantDeg);
-		double wantX = -Math.sin(wantRad) * speed;
-		double wantZ = Math.cos(wantRad) * speed;
-		if (Math.abs(wantX - horizontal.x) <= 1.0E-4D && Math.abs(wantZ - horizontal.z) <= 1.0E-4D) {
-			return;   // 已经在期望方向上（没被拽偏）就不写，省一次同步
-		}
-		player.setDeltaMovement(wantX, motion.y, wantZ);
-		player.hurtMarked = true;
+		double x = motion.x * cos - motion.z * sin;
+		double z = motion.z * cos + motion.x * sin;
+		entity.setDeltaMovement(x, motion.y, z);
+		entity.hurtMarked = true;
+		return true;
 	}
 }

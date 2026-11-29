@@ -178,9 +178,11 @@ public final class SkiGlide {
 			// 客户端歪掉的方向只能由客户端自己掰回来。
 			SnowboardControl.alignCarveHeading(player, PlayerInput.get(player));
 		} else {
-			// 双板：整 tick 最后一个写速度的点 —— 转向期间速度方向由「入弯方向角 + 身体累计转角」推导，
-			// 模型转多少、速度方向就转多少（上面 alignVelocity 是 9°/tick 限幅，空中 / 按 S 不跑）。
-			AlpineSkiControl.alignTurnHeading(player);
+			// 双板：整 tick 最后一个写速度的点 —— 速度方向每 tick 朝**身体轴线取近侧**限幅回正
+			// （只在贴地 + 没按 S 时生效，空中速度方向一点都不动，落地后再追）。
+			// 客户端（LocalPlayer#aiStep HEAD）跑的是同一个方法：位置是客户端权威，
+			// 客户端歪掉的方向只能由客户端自己掰回来。
+			AlpineSkiControl.alignVelocity(player);
 		}
 		if (player.level().getGameTime() % REFRESH_INTERVAL_TICKS == 0L) {
 			glidePush(player);

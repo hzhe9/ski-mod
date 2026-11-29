@@ -1,6 +1,10 @@
 package com.hzhe9.skis.mixin.client;
 
+import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SkiAir;
+import com.hzhe9.skis.SkisMod;
+import com.hzhe9.skis.SnowboardControl;
+import com.hzhe9.skis.client.SkisClient;
 import net.minecraft.client.player.LocalPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,8 +23,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <p>所以起跳挪到 {@code LocalPlayer#aiStep} 的 {@code HEAD}：它在 {@code super.aiStep()}
  * （＝{@code LivingEntity#aiStep}，起跳 / travel 都在里面）之前，冲量与位移同 tick。
  *
+ * <p><b>双板速度方向回正（{@link AlpineSkiControl#alignVelocity(net.minecraft.world.entity.Entity,
+ * com.hzhe9.skis.util.SkiKeys)}）也挂在这里</b>，原因同一个坑，都跟服务端速度包的发送时机有关：
+ * 服务端发的是实体 tick 里的 {@code ServerEntity#sendChanges}，所以客户端必须在实体 tick 内
+ * （travel / 上报位置之前）把方向掰好，这一 tick 的位移与上报的位置才对得上；
+ * {@code END_CLIENT_TICK} / {@code START_CLIENT_TICK} 相对那个发送点都晚了一步 ——
+ * 每份包带的是回正前的方向，客户端下一 tick 又被写回去。
+ *
  * <p>HEAD 处读到的是<b>上一 tick 的键态</b>（{@code input.tick()} 在 aiStep 内部才跑）——
- * 可接受：{@link SkiAir#tryJump} 本来就有 {@code JUMP_BUFFER_TICKS}（5 tick）输入缓冲，晚一 tick 也照发。
+ * 可接受：{@link SkiAir#tryJump} 本来就有 {@code JUMP_BUFFER_TICKS}（5 tick）输入缓冲，晚一 tick 也照发；
+ * 回正只用键态里的前进 / 后退判据，晚一 tick 的差别在一两度以内。
  */
 @Mixin(LocalPlayer.class)
 public abstract class LocalPlayerJumpMixin {
@@ -30,5 +42,14 @@ public abstract class LocalPlayerJumpMixin {
 		// 1.20.1 的 LocalPlayer.input 是公开字段（jumping = 空格），永不为 null
 		boolean holdingJump = self.input != null && self.input.jumping;
 		SkiAir.tryJump(self, SkiAir.tuning(self), holdingJump, self.onGround());
+		// 双板：速度方向朝身体轴线限幅回正 —— 只对本机玩家跑（位置是**客户端权威**，本机速度才是
+		// 真正用于位移的那个；服务端那份写入要算出误差才发 SetEntityMotion，客户端撞墙
+		// 把方向裁歪时服务端没有误差、不发包，所以这里也必须自己再掰一次（同一份实现）。
+		// 1.20.1 没有 26.2 的 {@code Input} 记录，键态由 LocalPlayer#input 打包成 SkiKeys
+		// （与发给服务端那份快照同一个工厂 SkisClient#keysOf，判据完全一致）。
+		// 单板有自己的 carve 回正（SnowboardControl#alignCarveHeading），这里不碰。
+		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
+			AlpineSkiControl.alignVelocity(self, SkisClient.keysOf(self));
+		}
 	}
 }
