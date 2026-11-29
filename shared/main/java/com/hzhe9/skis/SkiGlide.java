@@ -716,12 +716,19 @@ public final class SkiGlide {
 		if (speed >= momentum) {
 			return;   // 玩家自己滑得更快，不插手
 		}
-		Vec3 direction = steerDirection(player);   // 托速度时也允许用 WASD 转向，不然会像被锁住一样
+		if (Math.abs(momentum - speed) <= 1.0E-4D) {
+			return;   // 托底量与当前速度只差一个容差内的小量：不写 setDeltaMovement、不置 hurtMarked，
+			          // 免得为一丁点大小变化多发一份整份速度包
+		}
+		// 托底只管**大小**，不管方向：方向取玩家当前的水平速度方向，不拿 steerDirection 当首选。
+		// 原因：双端各跑一遍 tick 时，服务端这份写速度会整包覆盖客户端 END_CLIENT_TICK 刚回正的方向，
+		// 平地落地后方向就被冻住；转向本来就由 GlideSteering.steer 单独负责，这里沿原方向把速度补长即可。
+		// 只有水平速度几乎为 0（没法定向）时才退回 steerDirection；两者都拿不到就与改前一样直接放弃。
+		Vec3 direction = motion.horizontalDistanceSqr() > 1.0E-6D
+				? new Vec3(motion.x, 0.0D, motion.z).normalize()
+				: steerDirection(player);
 		if (direction == null) {
-			if (motion.horizontalDistanceSqr() <= 1.0E-6D) {
-				return;
-			}
-			direction = new Vec3(motion.x, 0.0D, motion.z).normalize();   // 没输入就沿原方向托
+			return;
 		}
 		player.setDeltaMovement(direction.x * momentum, motion.y, direction.z * momentum);
 		player.hurtMarked = true;
