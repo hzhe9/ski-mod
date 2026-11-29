@@ -111,7 +111,11 @@ public class SkisClient {
 			self.setMaxUpStep(1.0F);
 			clientStepPatched = true;
 		} else if (!skiActive && clientStepPatched) {
-			self.setMaxUpStep(clientStepBefore);   // self 一定非空：能置位就说明当时在滑
+			// 退出世界时 client.player 已为 null，不能用它还原；标志必须清，否则下一次进世界台阶不再抬升。
+			// （以前这里直接 self.setMaxUpStep(...)，退出世界那一 tick 必崩 —— 用户实测的错误报告。）
+			if (self != null) {
+				self.setMaxUpStep(clientStepBefore);
+			}
 			clientStepPatched = false;
 		}
 		if (client.level == null || self == null || !SkisMod.isSkiMotionActive(self)) {
@@ -428,5 +432,9 @@ public class SkisClient {
 		HeadTurnSmoothing.forgetAll();
 		// 板轴同步的「上一份发出去的值」也作废：新世界里本机那份轴会重新锁，必须整份重发一次
 		axisSent = false;
+		// 台阶标志也归 false：旧世界那一次的「已抬到 1 格」不能带进新世界 ——
+		// 新世界的玩家是另一个实体（maxUpStep 还是原版 0.6），留着 true 会让下面
+		// 「已改过就不再改」的判断成立，新世界里台阶永远不抬升。
+		clientStepPatched = false;
 	}
 }
