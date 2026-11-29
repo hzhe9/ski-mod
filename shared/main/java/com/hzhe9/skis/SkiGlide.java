@@ -3,6 +3,7 @@ package com.hzhe9.skis;
 import com.hzhe9.skis.util.IdMap;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
@@ -793,5 +794,104 @@ public final class SkiGlide {
 	private static void forgetPlayer(int id) {
 		forgetPhysics(id);
 		PRE_STEP_HEIGHT.remove(id);
+	}
+
+	// ---------------------------------------------------------------- 贴地扫描 / 回正判据（与 26.2 同名同值）
+
+	/**
+	 * <b>「脚底离地面多近也算贴地」的距离</b>（格），现 <b>1.5</b>。
+	 *
+	 * <p>只给回正用（{@link #isNearGroundForSpeed}）：{@code onGround()} 为假时，脚底往下这个距离内
+	 * 还有方块、且 {@code vy ≤ 0}，就当作「贴着地」—— 兜的是<b>坡面 {@code onGround} 逐 tick 抖动</b>
+	 * （滑下坡时实体先位移再落地，斜面上下坠那一 tick 就没踩着方块）。
+	 * 数值与 26.2 的 {@code SnowboardControl#NEAR_GROUND_RANGE} 一致。
+	 */
+	public static final double NEAR_GROUND_RANGE = 1.5D;
+	/** 地形扫描的<b>半径</b>（方块）：中心列 + 这一圈 3×3 邻列，共 9 列。 */
+	private static final int SCAN_RADIUS = 1;
+	/** 地形扫描的<b>深度</b>（方块，从脚底那一格往下数）：{@code dy} 0…{@link #SCAN_DEPTH} 共 {@code SCAN_DEPTH + 1} 行。 */
+	private static final int SCAN_DEPTH = 3;
+	/** 方块顶面高过脚底多少以上就不算「脚下的地面」（格）：头顶的雪 / 身边的方块不是地面。 */
+	private static final double EMBED_TOLERANCE = 0.35D;
+
+	/**
+	 * <b>脚底到「脚下地面」的距离</b>（格）：中心列 + {@link #SCAN_RADIUS} 圈 3×3 邻列，每列从脚底那一格
+	 * 往下扫 {@link #SCAN_DEPTH} 格（{@code SCAN_DEPTH + 1} 行 —— 脚底那一行也算），
+	 * 每格取 {@code getShape(...).max(Direction.Axis.Y)} 当上表面，距离 = {@code 脚底 y − 上表面}。
+	 *
+	 * <p><b>只用方块形状、不用碰撞箱</b>（薄雪层没有可打的碰撞面，射线会穿过去；碰撞盒也不等于「上表面」）。
+	 * 跳过空气与空形状；顶面高过脚底超过 {@link #EMBED_TOLERANCE} 的格子不算地面。取<b>最小</b>的那一个
+	 * （同一个 {@code gap} 既是「最近」也是「最高」）。找不到就返回 {@link Double#MAX_VALUE}。
+	 *
+	 * <p>客户端与服务端都能调（{@code Level#getBlockState} / {@code BlockState#getShape} 两边都有）。
+	 */
+	public static double terrainGap(Entity entity) {
+		Level level = entity.level();
+		double feet = entity.position().y;
+		BlockPos base = entity.blockPosition();
+		// 三个整数坐标先取出来：base 可能是实体复用的内部实例，不留引用到循环里
+		int bx = base.getX();
+		int by = base.getY();
+		int bz = base.getZ();
+		double terrainGap = Double.MAX_VALUE;
+		// 一个可变坐标扫完整个 tick（避免每格 new 一个 BlockPos）；每次 set 完立刻读
+		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+		for (int dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
+			for (int dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
+				for (int dy = 0; dy <= SCAN_DEPTH; dy++) {
+					cursor.set(bx + dx, by - dy, bz + dz);
+					BlockState state = level.getBlockState(cursor);
+					if (state.isAir()) {
+						continue;
+					}
+					var shape = state.getShape(level, cursor);
+					if (shape.isEmpty()) {
+						continue;   // 空形状（无碰撞面的装饰方块）不是地面
+					}
+					double surface = cursor.getY() + shape.max(Direction.Axis.Y);
+					double gap = feet - surface;
+					if (gap < -EMBED_TOLERANCE) {
+						continue;   // 顶面高过脚底太多（头顶的雪 / 身边的方块）：不是「脚下的地面」
+					}
+					if (gap < terrainGap) {
+						terrainGap = gap;
+					}
+				}
+			}
+		}
+		return terrainGap;
+	}
+
+	/**
+	 * <b>这一 tick 能不能改水平速度方向</b>（双板 {@code AlpineSkiControl#canAlignOnGround} 的贴地判据）：
+	 *
+	 * <ol>
+	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
+	 *   <li>否则：{@link #terrainGap}（中心列 + 3×3 邻列里最高的那个顶面）≤ {@link #NEAR_GROUND_RANGE}（1.5 格）
+	 *       <b>且</b> {@code entity.getDeltaMovement().y ≤ 0}（下落或平飞）→ <b>能</b>；</li>
+	 *   <li>其余 → <b>不能</b>。</li>
+	 * </ol>
+	 *
+	 * <p>第 2 条兜的是<b>坡面 {@code onGround} 抖动</b>；{@code vy ≤ 0} 把起跳 / 上升段挡在外面。
+	 * <b>不认材质</b>：量的是任意非空气方块的上表面，雪线以下的石坡 / 泥土坡一样能回正。
+	 */
+	public static boolean isNearGroundForSpeed(Entity entity) {
+		if (entity.onGround()) {
+			return true;
+		}
+		return entity.getDeltaMovement().y <= 0.0D
+				&& terrainGap(entity) <= NEAR_GROUND_RANGE;
+	}
+
+	/**
+	 * <b>「这一 tick 顶着墙」的唯一判据</b>：就是 {@code entity.horizontalCollision}。
+	 *
+	 * <p><b>为什么顶墙 tick 要区别对待</b>：{@code Entity#move} 对碰撞方向做<b>逐轴裁剪</b> ——
+	 * 这一 tick 刚掰过去的角度会在同一个 tick 的 {@code move()} 里被整个削掉，位移一点没变，
+	 * 却把「板轴 / 身体前方 vs 实际位移」的夹角白白拉开一次。所以<b>回正在顶墙 tick 跳过</b>，
+	 * 离开墙那一 tick 再按正常步长收。
+	 */
+	public static boolean isAgainstWall(Entity entity) {
+		return entity.horizontalCollision;
 	}
 }

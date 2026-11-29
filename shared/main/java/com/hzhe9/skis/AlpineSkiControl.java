@@ -742,27 +742,34 @@ public final class AlpineSkiControl {
 	 * <ol>
 	 *   <li>{@code SkiAir.isStunned(entity.getId())} —— 硬着陆失控时跳闸（那张表两端各一份，
 	 *       {@code isStunned} 内部两张都查，所以这里直接传 id 就够）；</li>
-	 *   <li>{@code entity.onGround()} —— 只有贴地才掰方向（空中改速度方向会把人「拽」着走）。
-	 *       1.20.1 没有 26.2 的 {@code SkiGlide#isNearGroundForSpeed} / {@code isAgainstWall}
-	 *       （那两个是 26.2 分支后加的共用骨架），所以这里保持 1.20.1 原有的「贴地」口径，
-	 *       顶墙那一条也一并没有 —— <b>不改与本任务无关的物理判据</b>；</li>
+	 *   <li>{@link SkiGlide#isNearGroundForSpeed} —— <b>贴地口径与 26.2 统一</b>：{@code onGround()} 为真，
+	 *       或脚底往下 {@link SkiGlide#NEAR_GROUND_RANGE}（现 1.5 格，中心列 + 3×3 邻列、每列往下
+	 *       {@code SCAN_DEPTH} 3 格取最高方块上表面）内有方块且 {@code vy ≤ 0}
+	 *       （后者兜坡面 {@code onGround} 逐 tick 抖动；{@code vy ≤ 0} 把起跳 / 上升段挡住）。
+	 *       真腾空 / 跳崖时仍不掰方向（空中改速度方向会把人「拽」着走）；</li>
 	 *   <li><b>没按 S</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
 	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；</li>
-	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向。</li>
+	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向；</li>
+	 *   <li><b>没顶着墙</b>：{@link SkiGlide#isAgainstWall} 为真 → 不掰 —— <b>顶墙那一 tick 跳过</b>：
+	 *       这一 tick 刚掰过去的角度会在同一 tick 的 {@code Entity#move()} 里被逐轴裁剪吃掉，
+	 *       位移一点没变却把「身体前方 vs 实际位移」的夹角白白拉开一次。</li>
 	 * </ol>
 	 */
 	private static boolean canAlignOnGround(Entity entity, SkiKeys input) {
 		if (SkiAir.isStunned(entity.getId())) {
 			return false;   // 硬着陆失控：落地对齐也跳闸（不另开写速度的点）
 		}
-		if (!entity.onGround()) {
+		if (!SkiGlide.isNearGroundForSpeed(entity)) {
 			return false;
 		}
 		if (input != null && input.backward()) {
 			return false;
 		}
 		Vec3 motion = entity.getDeltaMovement();
-		return motion.x * motion.x + motion.z * motion.z > 1.0E-4D;
+		if (motion.x * motion.x + motion.z * motion.z <= 1.0E-4D) {
+			return false;
+		}
+		return !SkiGlide.isAgainstWall(entity);   // 顶墙 tick 不掰（见本方法 javadoc 第 5 条）
 	}
 
 	/**
