@@ -11,6 +11,7 @@
 		"GameRendererBobMixin",
 		"LivingEntityFallSoundMixin",
 		"PlayerStepSoundMixin",
+		"ClientInputMixin",
 		"EntityTiltMixin",
 		"CameraTiltMixin",
 		"CameraFlipMixin",
