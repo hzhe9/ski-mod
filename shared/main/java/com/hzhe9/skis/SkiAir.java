@@ -684,7 +684,9 @@ public final class SkiAir {
 		if (listener != null) {
 			listener.landed(angle, clean);
 		}
-		if (!clean) {
+		if (!clean && SkisConfig.flipPenalty()) {
+			// 惩罚开关关掉时本地也不进失控（与服务端 applyLanding 同一口径）：
+			// 否则客户端这一刻仍然不能转向 / 不能起跳，玩家会以为「开关没生效」
 			state.stunTicks = tuning.crashStunTicks;
 		}
 	}

@@ -3,9 +3,11 @@ package com.hzhe9.skis.neoforge.client;
 import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.client.BoardArmorRenderer;
 import com.hzhe9.skis.client.SkisClient;
+import com.hzhe9.skis.client.SkisConfigScreen;
 import com.hzhe9.skis.platform.SkiPlatforms;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.client.resources.model.EquipmentClientInfo;
@@ -14,11 +16,13 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
@@ -51,6 +55,12 @@ public final class SkisNeoForgeClient {
 		});
 
 		SkisClient.initClient();
+
+		// 模组列表里的「配置」按钮 → 共享设置页（NeoForge 的扩展点，不引 Cloth Config）。
+		// 只在这里注册（本类标了 Dist.CLIENT，专用服务端不会加载它）。
+		ModList.get().getModContainerById(SkisMod.MOD_ID).ifPresent(container ->
+				container.registerExtensionPoint(IConfigScreenFactory.class,
+						(IConfigScreenFactory) (mod, parent) -> new SkisConfigScreen(parent)));
 	}
 
 	/** 两块板的模型层。 */

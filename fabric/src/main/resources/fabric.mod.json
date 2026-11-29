@@ -20,6 +20,9 @@
 		],
 		"client": [
 			"com.hzhe9.skis.fabric.client.SkisFabricClient"
+		],
+		"modmenu": [
+			"com.hzhe9.skis.fabric.client.SkisModMenuIntegration"
 		]
 	},
 	"mixins": [

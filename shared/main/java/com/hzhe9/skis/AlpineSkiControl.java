@@ -67,8 +67,8 @@ public final class AlpineSkiControl {
 	 * （＝终于和单机一致）。饱和步长型的 {@link #VIEW_TURN_RATE_DEGREES} 同理。
 	 */
 	private static final float TURN_RATE_DEGREES = 5.0F;
-	// 视角限位（VIEW_LIMIT_DEGREES 90°）已按用户 2026-11-18 的要求删除：双板视角与单板一样不限位，
-	// ±90° 只剩「头模型」的夹（SnowboardControl.HEAD_MODEL_LIMIT_DEGREES / headModelOffset），见类注释。
+	// 视角限位（VIEW_LIMIT_DEGREES 90°）已按用户 2026-11-18 的要求删除：双板第三人称视角与单板一样不限位，
+	// 只留头模型 + 第一人称两处共用的一份夹（SnowboardControl.HEAD_MODEL_LIMIT_DEGREES，现 120°），见类注释。
 
 	/**
 	 * W 时身体每 tick 朝视角方向转多少度（<b>4.8</b>°/tick ＝ 96°/s；90° 残余约 19 tick ≈ 0.9 s 对齐，

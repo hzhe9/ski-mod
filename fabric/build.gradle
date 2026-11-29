@@ -13,6 +13,14 @@ loom {
 	}
 }
 
+repositories {
+	// Mod Menu：Maven 只在这里用来解析编译期接口（modCompileOnly）。
+	maven {
+		name = 'TerraformersMC'
+		url = 'https://maven.terraformersmc.com/releases'
+	}
+}
+
 // The mod's own code lives in ../shared: the same files are compiled here
 // against Loom's Minecraft and by ../neoforge against the NeoForge one.
 sourceSets {
@@ -33,6 +41,11 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Mod Menu：编译期要它的 ModMenuApi 接口。26.2 的 fabric-loom 是「no-remap」变体（不创建
+	// modImplementation / modCompileOnly 这类配置），生态里的 mod jar 已经是官方名，所以直接 compileOnly。
+	// 不会被打进产物；运行期由玩家装的 Mod Menu 提供并调我们的 entrypoint，没装就根本不会加载这个类。
+	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 }
 
 version = "${project.mod_version}-${project.minecraft_version}-fabric"
