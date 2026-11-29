@@ -533,6 +533,45 @@ public final class SkiGlide {
 		DASH_STEP.put(id, remaining / DASH_TICKS);
 	}
 
+	/**
+	 * <b>摔倒结算：把动量压到「摔倒后的速度」，并清掉这一 id 的净落冲刺</b>。
+	 *
+	 * <p>{@link SkiAir#applyLanding} 的摔倒分支把水平速度乘上 {@code CRASH_SPEED_MULTIPLIER}（0.35）之后调这里。
+	 *
+	 * <p><b>为什么必须与降速同时做</b>（两处少一处都白改）：
+	 * <ul>
+	 *   <li><b>只降速不压动量</b> —— {@link #applyMomentum} 每 tick 都先做 {@code momentum = max(momentum, speed)}，
+	 *       而 {@code MOMENTUM} 里存的还是摔倒<b>之前</b>的速度，于是下一 tick 就把速度托回原值的 99.8%，
+	 *       惩罚只在落地那一 tick 存在（这就是本次修的 bug）；</li>
+	 *   <li><b>只压动量不降速</b> —— 玩家自己那条 deltaMovement 还是满速，动量高低根本不影响它
+	 *       （{@code applyMomentum} 只在 {@code speed < momentum} 时才插手）。</li>
+	 * </ul>
+	 *
+	 * <p><b>压到「摔倒后的速度」而不是 0</b>：清零会让地心引力 / 小坡 / 玩家的按键都推不动
+	 * （动量归零后 {@code applyMomentum} 不托底，雪面摩擦每 tick 还吃掉一大截）；
+	 * 也不是保留 1.0。之后速度靠<b>下落（下坡重力分量）重新积累</b>，动量随每 tick 的
+	 * {@code max(momentum, speed)} 跟着长回来 —— 惩罚真的持续到玩家重新加速为止。
+	 *
+	 * <p>同时清 {@link #DASH} / {@link #DASH_STEP}：净落冲刺是「翻好了」的奖励，摔倒后不该继续生效
+	 * （否则刚摔完还带着几秒的额外速度，且 {@code clampToMaxSpeed} 的上限也被放开）。
+	 */
+	public static void applyCrashMomentum(ServerPlayer player) {
+		if (player == null) {
+			return;
+		}
+		Integer id = player.getId();
+		// 读的是调用方**已经写完**的新速度（摔倒降速 ×CRASH_SPEED_MULTIPLIER 之后的水平速度）
+		double after = player.getDeltaMovement().horizontalDistance();
+		double momentum = Math.min(MOMENTUM.getOrDefault(id, 0.0D), after);
+		if (momentum < MOMENTUM_MIN) {
+			MOMENTUM.remove(id);
+		} else {
+			MOMENTUM.put(id, momentum);
+		}
+		DASH.remove(id);
+		DASH_STEP.remove(id);
+	}
+
 	/** 这个 id 当前还没褪掉的冲刺额外速度（格/tick）；没有冲刺＝0。 */
 	public static double dashExtra(int entityId) {
 		return DASH.getOrDefault(entityId, 0.0D);
@@ -756,7 +795,18 @@ public final class SkiGlide {
 	 * 只有几乎没速度（{@code ≤ MIN_MOTION_SQR}）时才按 A / D 的侧向给（{@link SnowboardControl#sideSign}），
 	 * 没速度也没按 A / D → 不给（返回 {@code null}）。
 	 *
-	 * <p>双板照旧：有横向速度就沿当前移动方向，否则按按键 / 视线定方向。
+	 * <p><b>双板</b>：有横向速度就沿当前移动方向；几乎没速度（{@code ≤ MIN_MOTION_SQR}）时才定方向 ——
+	 * 先问 {@link GlideSteering#desiredDirection(ServerPlayer)}（W → 身体前方；静止按 S → 身体<b>后方</b>；
+	 * 只按 A / D → 身体前方；什么都没按 / 拿不到输入 → {@code null}），**它非 null 就用它**；
+	 * 只有它返回 {@code null}（没按键）才退回<b>视角水平方向</b>（旧行为，不变成「不加力」）。
+	 *
+	 * <p><b>为什么不能直接读视角</b>：双板静止按 S 起步时，人会朝<b>身体后方</b>倒滑，而视角仍朝前 ——
+	 * 旧写法把下落加速沿视角（正前方）推，速度方向与人的实际移动方向相反（用户实测）。
+	 * {@code desiredDirection} 里已经封装了「S 且已经在往前滑 → 刹车不拨方向」与单板 / 空中的例外，
+	 * 不要在这里再抄一份按键判据。
+	 *
+	 * <p>这个兜底<b>只在「起步初期、几乎没速度」的几个 tick 生效</b>：一旦有了水平速度，
+	 * 上面那条就沿<b>当前速度方向</b>推（不会把已有速度拽到新朝向）。
 	 */
 	private static Vec3 descentDirection(ServerPlayer player) {
 		Vec3 motion = player.getDeltaMovement();
@@ -771,9 +821,14 @@ public final class SkiGlide {
 		}
 
 		if (horizontal.lengthSqr() > MIN_MOTION_SQR) {
-			return horizontal.normalize();
+			return horizontal.normalize();   // 已有水平速度：沿当前速度（不跟随视角 / 朝向）
 		}
-		return steerDirection(player);
+		// 起步初期（几乎没速度）才定方向：优先按键方向（S → 身体后方），没按键才退回视角水平方向。
+		Vec3 desired = GlideSteering.desiredDirection(player);
+		if (desired != null) {
+			return desired;
+		}
+		return steerDirection(player);   // 无输入：退回旧行为（视角水平方向），仍是「给力」而不是「不给」
 	}
 
 	/** 加速方向：在滑行方向的基础上按玩家按键转向（两块板在空中都锁死方向）；单板可能返回 null＝不给加速。 */

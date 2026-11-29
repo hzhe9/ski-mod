@@ -728,6 +728,11 @@ public final class SkiAir {
 		player.setDeltaMovement(motion.x * tuning.crashSpeedMultiplier, Math.min(motion.y, 0.0D),
 				motion.z * tuning.crashSpeedMultiplier);
 		player.hurtMarked = true;   // 让客户端跟着服务端速度走（不 setPos）
+		// 降速必须与「压动量」同时做（与上面 startDash 对称：一个是奖励入口、一个是惩罚入口）：
+		// 只降速的话，SkiGlide.applyMomentum 下一 tick 就把 momentum = max(momentum, speed) 用摔倒前的
+		// 旧动量把速度托回 99.8%，惩罚形同虚设；只压动量的话玩家自己那条速度还在，也等于没摔。
+		// 压到「摔倒后的速度」而不是 0：清零后重力 / 小坡 / 按键都推不动；之后速度靠下落重新积累。
+		SkiGlide.applyCrashMomentum(player);
 		if (tuning.crashDamageMax() > 0.0D) {
 			double missing = Math.abs(uprightOffsetDegrees(angleDegrees)) / 180.0D;
 			// 伤害类型必须是 generic（不能是 fall）：SnowLanding 在 hurtServer 的 ALLOW_DAMAGE 上
