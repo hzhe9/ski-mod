@@ -4,6 +4,7 @@ import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SkiAir;
 import com.hzhe9.skis.SkiFlip;
 import com.hzhe9.skis.SnowboardAxis;
+import com.hzhe9.skis.SkiGlide;
 
 import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SnowboardControl;
@@ -22,6 +23,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.phys.Vec3;
 
 public class SkisClient {
 	/**
@@ -103,6 +105,8 @@ public class SkisClient {
 		tickAttitude(self);
 		// 双板：转向时「上身侧倾」的平滑系数（模型那边按实体 id 读；下半身一点不动）
 		tickAlpineLean(self);
+		// 临时调试（定位「平地落地后回正延迟」）：只对本机、只对双板、只在滑行状态下，残差 > 0.5° 才打一行
+		debugAlign(self);
 	}
 
 	/**
@@ -357,6 +361,57 @@ public class SkisClient {
 		// 传本 tick 已经转完的身体朝向（tickMotion 先跑）：增量由 tickTurnLean 自己与上一 tick 比
 		AlpineSkiControl.tickTurnLean(self.getId(),
 				AlpineSkiControl.bodyYaw(self.getId(), self.getYRot(), true));
+	}
+
+
+	/**
+	 * <b>临时调试日志（前缀 {@code skis-align-debug}，定位完随代码一起删）</b>：每 tick 一行，专门查
+	 * 「平地起跳、空中转身、落地后速度方向不跟模型，滑一段才开始跟」这一条。
+	 *
+	 * <p><b>只对本机玩家、只对双板、只在 {@link SkisMod#isSkiMotionActive} 为真时跑</b>；
+	 * <b>只在 {@code |residual| > 0.5°} 时打</b>（{@code residual} ＝ 身体朝向 − 速度方向角），
+	 * 所以一次几秒的复现大约几十行。字段顺序 / 位数固定（逗号分隔）：
+	 * {@code onGround, terrainGap(2), snowGap(2), stunned, horizontalCollision, backward,
+	 * speed(3), bodyYaw(1), velAngle(1), residual(1), side}。
+	 *
+	 * <p>读数来源：{@code terrainGap} / {@code snowGap} 读 {@link SkiGlide#scanGround}（与落地对齐 /
+	 * 滑行音 / 扬雪同一份扫描）；{@code bodyYaw} 读客户端那张 {@code BODY_YAW}；
+	 * {@code velAngle} ＝ {@code atan2(-x, z)} 度（与 {@code BODY_YAW} 同一口径）；
+	 * {@code side} ＝ {@code ALIGN_SIDE} 当前锁存的符号（{@code +1} 前 / {@code -1} 后 / {@code 0} 没锁过）。
+	 * <b>不含玩家名、不含坐标</b>（只有物理量）。
+	 *
+	 * <p>另外两条<b>不打</b>的闸门：① 水平速度 &lt; 1e-4（站着不动时「速度方向」没有意义，
+	 * {@code velAngle} 会退回 0，跟身体朝向的差就成了纯噪声、会把日志刷满）；② 非双板 / 非本机 / 没滑行。
+	 */
+	private static void debugAlign(LocalPlayer self) {
+		if (self == null || !SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+			return;
+		}
+		Vec3 motion = self.getDeltaMovement();
+		float speed = (float) motion.horizontalDistance();
+		if (speed < 1.0E-4F) {
+			return;   // 没在动：速度方向没有意义（见 javadoc 的闸门 ①）
+		}
+		float bodyYaw = AlpineSkiControl.bodyYaw(self.getId(), self.getYRot(), true);
+		float velAngle = (float) Math.toDegrees(Math.atan2(-motion.x, motion.z));
+		float residual = Mth.wrapDegrees(bodyYaw - velAngle);
+		if (Math.abs(residual) <= 0.5F) {
+			return;   // 已经对齐：不打（限频就靠这一条）
+		}
+		SkiGlide.GroundScan scan = SkiGlide.scanGround(self);
+		Input keys = self.input.keyPresses;
+		SkisMod.LOGGER.info("[skis-align-debug] {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}",
+				self.onGround() ? 1 : 0,
+				String.format(java.util.Locale.ROOT, "%.2f", scan.terrainGap()),
+				String.format(java.util.Locale.ROOT, "%.2f", scan.snowGap()),
+				SkiAir.isStunned(self.getId()) ? 1 : 0,
+				self.horizontalCollision ? 1 : 0,
+				keys != null && keys.backward() ? 1 : 0,
+				String.format(java.util.Locale.ROOT, "%.3f", speed),
+				String.format(java.util.Locale.ROOT, "%.1f", bodyYaw),
+				String.format(java.util.Locale.ROOT, "%.1f", velAngle),
+				String.format(java.util.Locale.ROOT, "%.1f", residual),
+				(int) AlpineSkiControl.lockedAlignSide(self.getId(), true));
 	}
 
 	/**

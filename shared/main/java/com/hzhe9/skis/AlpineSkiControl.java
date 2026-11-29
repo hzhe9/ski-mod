@@ -883,6 +883,21 @@ public final class AlpineSkiControl {
 		return side;
 	}
 
+	/**
+	 * <b>读出这一端锁存的「身体轴线取哪一侧」</b>（{@code +1} ＝ 前方 {@code BODY_YAW}、{@code -1} ＝ 后方
+	 * {@code BODY_YAW + 180}、{@code 0} ＝ 这张表里还没有这个 id）。
+	 *
+	 * <p>只给<b>临时调试日志</b>用（前缀 {@code skis-align-debug}，定位「平地落地后回正延迟」）：
+	 * {@link #alignSide} 是 private，而调试那边要「只读、不写」—— 所以这里只 {@code get}、不 {@code put}，
+	 * 不会推进 / 改写任何锁存状态，对回正手感零影响。定位完随日志一起删。
+	 */
+	public static float lockedAlignSide(int entityId, boolean clientSide) {
+		Float stored = table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).get(entityId);
+		if (stored == null) {
+			return 0.0F;
+		}
+		return stored > 0.0F ? 1.0F : -1.0F;
+	}
 
 	/**
 	 * <b>贴地对齐（服务端薄包装）</b>：{@link SkiGlide} 的双板分支用它（{@code input} 传
