@@ -21,7 +21,8 @@
 		"LocalPlayerBoardInputMixin",
 		"MotionTraceConnectionMixin",
 		"MotionTracePlayerMixin",
-		"MotionTraceClientPacketMixin"
+		"MotionTraceClientPacketMixin",
+		"AlpineMotionPacketMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

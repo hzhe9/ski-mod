@@ -1,0 +1,86 @@
+package com.hzhe9.skis.mixin.client;
+
+import com.hzhe9.skis.SkisMod;
+import com.hzhe9.skis.SnowboardControl;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * <b>双板：收到速度包时保留客户端自己的水平方向，只采用包里的速度大小与 y。</b>
+ *
+ * <p>为什么必须这样做：{@code ClientboundSetEntityMotionPacket} 是服务端 {@code hurtMarked} 触发的
+ * <b>整份速度覆盖</b>（{@code Entity#lerpMotion}）。服务端手里那份双板速度方向会长期不前进（恒定在某个角度），
+ * 而它几乎每 tick 都把这份死值整份下发 —— 客户端在 END / START / {@code aiStep} 里做的一切回正
+ * （每 tick 转几度）都会被这个包原样盖回去，客户端永远回不到正确朝向。已用追踪日志确认该现象。
+ *
+ * <p>因此本注入<b>只改方向、不改大小</b>：HEAD 记下本机玩家当前的水平单位方向；RETURN（原版已把
+ * {@code deltaMovement} 写成包里的值）再按「客户端方向 × 包里水平模长，y 用包里的」写回。
+ * 这样服务端的速度量级 / 竖直分量照旧生效，方向交给客户端自己逐步回正。
+ *
+ * <p><b>作用范围</b>：只对本机玩家、只在双板（{@code !SnowboardControl.isSnowboard}）、
+ * 且 {@link SkisMod#isSkiMotionActive} 为真时生效。<b>单板不走这条路</b>（单板的方向逻辑在
+ * {@code SnowboardControl}，不受此包影响）；其它实体的速度包一律不碰。
+ */
+@Mixin(ClientPacketListener.class)
+public abstract class AlpineMotionPacketMixin {
+
+	/** 本机玩家当前的水平单位方向（HEAD 记录；RETURN 用后清空，避免串到下一个包）。 */
+	@Unique
+	private static double skis$pendingDirX;
+	@Unique
+	private static double skis$pendingDirZ;
+	/** 是否有一个已记录、等待 RETURN 消费的方向。 */
+	@Unique
+	private static boolean skis$pendingDir;
+
+	@Inject(method = "handleSetEntityMotion", at = @At("HEAD"))
+	private void skis$captureLocalHeading(ClientboundSetEntityMotionPacket packet, CallbackInfo ci) {
+		skis$pendingDir = false;
+		LocalPlayer self = Minecraft.getInstance().player;
+		if (self == null || packet.id() != self.getId()) {
+			return;
+		}
+		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+			return;
+		}
+		Vec3 vel = self.getDeltaMovement();
+		double sqr = vel.x * vel.x + vel.z * vel.z;
+		if (sqr <= 1.0E-6) {
+			return;
+		}
+		double mag = Math.sqrt(sqr);
+		skis$pendingDirX = vel.x / mag;
+		skis$pendingDirZ = vel.z / mag;
+		skis$pendingDir = true;
+	}
+
+	@Inject(method = "handleSetEntityMotion", at = @At("RETURN"))
+	private void skis$restoreLocalHeading(ClientboundSetEntityMotionPacket packet, CallbackInfo ci) {
+		if (!skis$pendingDir) {
+			return;
+		}
+		skis$pendingDir = false;
+		LocalPlayer self = Minecraft.getInstance().player;
+		if (self == null || packet.id() != self.getId()) {
+			return;
+		}
+		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+			return;
+		}
+		Vec3 vel = self.getDeltaMovement();
+		double mag = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+		if (mag <= 1.0E-6) {
+			return;
+		}
+		self.setDeltaMovement(skis$pendingDirX * mag, vel.y, skis$pendingDirZ * mag);
+	}
+}
