@@ -30,9 +30,11 @@ import net.minecraft.world.phys.Vec3;
  * 模组里**不用**任何雾 / 烟 / 云类粒子（`SNOWFLAKE`、`POOF`、`CLOUD` 这些是一团白雾，和「板刃切起来的碎屑」不是一回事）。
  *
  * <p><b>离地门槛是距离，不是格数</b>（{@link #AIR_RANGE}）：脚底到雪面<b>上表面</b>的距离 ≤ 1.5 格就扬雪。
- * 距离与雪面高度都来自 {@link SkiGlide#scanGround} —— <b>与落地对齐、滑行音共用同一次扫描</b>：
+ * 距离与雪面高度都来自 {@link SkiGlide#scanGround} —— <b>与落地对齐、滑行音共用同一份数据</b>：
  * 中心列 + 3×3 邻列、每列往下 {@code SkiGlide.SCAN_DEPTH}（3）格，每格用「方块 y + 该方块形状的最高点」算上表面
  * （1 层雪 = 0.125、满方块 = 1.0），所以 1 层雪不会被当成整整一格。
+ * <b>扬雪只每 2 tick 真扫一次</b>（{@link SkiGlide#scanGroundStale}：偶 tick 扫、奇 tick 读上一 tick 的），
+ * 粒子密度不变；对齐 / 滑行音仍读当 tick 的数据。
  * <b>只看方块形状，不走碰撞射线</b>（薄雪层没有可打的碰撞面，射线会穿过去）。
  * 这条门槛**不再依赖** {@code player.blockPosition()} 正好落在某一格，
  * 也不再依赖「雪块就在脚下一两格」这个假设 —— 前几版正是靠这两条，所以人一离地就整段失效。
@@ -124,8 +126,9 @@ public final class SnowSpray {
 	 * 连那次共用的地形扫描（{@link SkiGlide#scanGround}，每 tick 最多 9 列 × 4 格 {@code getBlockState}）都不做。
 	 *
 	 * <p>为什么必须有：{@code spawn()} 里那道 32 格筛子只挡住「生成粒子」，扫描本身照跑 ——
-	 * 200 格外的另一座山上的人也会被每 tick 扫一遍地形。这里的门槛与 {@code ClientLevel#addParticle}
+	 * 200 格外的另一座山上的人也会被扫一遍地形。这里的门槛与 {@code ClientLevel#addParticle}
 	 * 的可见距离同值，所以剔除掉的人本来也看不见任何雪。
+	 * （扫描本身现在每 2 tick 才真跑一次，见 {@code tick} 的注释。）
 	 */
 	private static final double CULL_DISTANCE_SQR = 1024.0D;
 	/**
@@ -450,12 +453,20 @@ public final class SnowSpray {
 
 	/**
 	 * 每客户端 tick 跑一次：遍历场上的玩家，只给穿着板、脚底离雪面 {@link #AIR_RANGE} 格以内的人扬雪。
+	 *
+	 * <p><b>地形扫描每 2 tick 一次</b>（{@link SkiGlide#scanGroundStale}）：<b>偶数 tick</b>照常扫
+	 * （{@link SkiGlide#scanGround}），<b>奇数 tick</b>复用上一 tick 那份结果（允许陈旧 1 tick）。
+	 * 降的只是<b>扫描频率</b>，<b>发射频率 / 粒子数量一点没变</b> —— 每个 tick 该发的雪照发，只是
+	 * 「离雪面多近」这个数在奇 tick 上用的是 1 tick 前的那份（人一 tick 挪不出视野，看不出来）。
+	 * <b>对齐 / 滑行音仍读当 tick 的数据</b>（它们调 {@link SkiGlide#scanGround}，不吃这份陈旧值）。
 	 */
 	public static void tick(Minecraft client) {
 		ClientLevel level = client.level;
 		if (level == null) {
 			return;
 		}
+		// 奇 / 偶 tick 的分工见本方法 javadoc：偶 tick 真扫、奇 tick 复用上一份（1 tick 陈旧）
+		boolean scanThisTick = level.getGameTime() % 2L == 0L;
 		// 相机位置每 tick 取一次：距离剔除用（逐玩家再取一次就是每 tick 几十次 MC 单例调用）
 		Vec3 camera = client.gameRenderer.mainCamera().position();
 		for (Player player : level.players()) {
@@ -517,10 +528,13 @@ public final class SnowSpray {
 			if (cooldown > 0) {
 				state.cooldown = cooldown - 1;
 			}
-			// 雪面 + 距离：共用的那一次扫描（{@link SkiGlide#scanGround}，对齐 / 滑行音 / 扬雪同一份数据）
+			// 雪面 + 距离：共用的那一次扫描（{@link SkiGlide#scanGround}，对齐 / 滑行音 / 扬雪同一份数据）；
+			// 扬雪自己每 2 tick 才真扫一次（见本方法 javadoc）：奇 tick 读上一 tick 那份。
 			// 同时给出「雪面上表面的高度」和「脚底到它的距离」。门槛只看距离（≤ AIR_RANGE）——
 			// 不看 blockPosition() 落在哪一格、不看往下数几格、不看碰撞射线。
-			SkiGlide.GroundScan scan = SkiGlide.scanGround(player);
+			SkiGlide.GroundScan scan = scanThisTick
+					? SkiGlide.scanGround(player)
+					: SkiGlide.scanGroundStale(player, 1);
 			double snowGap = scan.snowGap();
 			double surface = scan.snowSurfaceY();
 			if (DEBUG_LOG && ++DEBUG_TICKS % 20 == 0) {

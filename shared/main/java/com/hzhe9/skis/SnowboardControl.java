@@ -283,8 +283,8 @@ public final class SnowboardControl {
 	 * <p>它作用在<b>实体自己的速度方向</b>上（每端每实体各一次、不写共享表），所以<b>不属于翻倍清单</b>。
 	 */
 	private static final float ALIGN_MAX_STEP_DEGREES = 45.0F;
-	/** 与板轴的角差小于它就当作已经对上（死区：不写、不发包，防抖也防每 tick 多发一份同步）。 */
-	private static final float ALIGN_DEAD_ZONE_DEGREES = 0.05F;
+	// 与板轴的角差死区不再定义在这里：两块板共用 {@link SkiGlide#ALIGN_DEAD_ZONE_DEGREES}（0.05°），
+	// 判定与旋转一起收在 {@link SkiGlide#rotateHorizontalToward} 里（死区在那边判，单板不再自己算一遍）。
 	/**
 	 * <b>「贴着地面」的距离容差</b>（格）：脚底往下这么多格内有碰撞方块，就算「离地很近」。
 	 *
@@ -317,7 +317,7 @@ public final class SnowboardControl {
 	// 注意：W / S <b>只转向、不加力</b> —— W / S 改的是速度的方向，不往速度向量上加量。
 	// 所以这里没有 carve 推力常量 —— 滑行的速度快慢只由下落加速与地面推进决定，前后倾只改方向。
 	/**
-	 * <b>撞墙那一 tick 的补速倍率上限</b>（倍）：{@link #guardCarveSpeed} 在 {@code horizontalCollision}
+	 * <b>撞墙那一 tick 的补速倍率上限</b>（倍）：{@link #guardCarveSpeed} 在 {@link SkiGlide#isAgainstWall}
 	 * 为真的那一 tick，最多把<b>裁剪后剩下的</b>水平速度放大这么多。
 	 *
 	 * <p>含义 ＝「不把被墙裁掉的那块加回来」：{@code move()} 逐轴裁剪后只剩 {@code |v|·sin α × 摩擦}
@@ -956,7 +956,7 @@ public final class SnowboardControl {
 	 * 完全不吃摩擦 —— 用户口径「转向只改变方向、不影响速度大小」。它的意义是把<b>被截断后的恢复</b>
 	 * 锚定在入场速度上，而不是锚在被截断的那个值上（撞墙被砍半之后，下一个自由 tick 就回到入场速度）。
 	 *
-	 * <p><b>撞墙那一 tick 为什么也补（A-2）</b>：以前这里 {@code horizontalCollision} 为真就直接
+	 * <p><b>撞墙那一 tick 为什么也补（A-2）</b>：以前这里{@linkplain SkiGlide#isAgainstWall 顶墙}就直接
 	 * {@code return}，于是弯里「每 N tick 蹭一次方块」的那几 tick 上<b>两道补速同时跳闸</b> ——
 	 * 这道下限不补，{@code alignCarveHeading} 也跳过（它顶墙时本来就不该掰方向），那一 tick 的速度就停在
 	 * 摩擦后的 {@code 0.55 × 0.546 ≈ 0.30}（−45%），下一 tick 才被补回入场速度：弯中因此出现
@@ -1013,7 +1013,7 @@ public final class SnowboardControl {
 		// 撞墙 tick 不再早退（见 javadoc「撞墙那一 tick 为什么也补」）：move() 已经把朝墙的分量裁成 0，
 		// 沿剩下的方向缩放不会把人往墙里推，反而正是「撞墙改向、不丢速」那一半。
 		double target = Math.min(entry * Math.pow(CARVE_MOMENTUM_DECAY, elapsed), MAX_SPEED);
-		if (player.horizontalCollision) {
+		if (SkiGlide.isAgainstWall(player)) {
 			// 撞墙这一 tick 才封顶：① 不超过撞前速度（上一 tick 的实测值）；② 单次最多放大 4 倍
 			//（= 不把被墙裁掉的那块加回来，见 javadoc）。两道都只作用在「被裁过」的这一 tick 上。
 			double preHit = CARVE_PRE_HIT_SPEED.getOrDefault(entityId, speed);
@@ -1085,20 +1085,23 @@ public final class SnowboardControl {
 	 *       滑下坡时 {@code onGround} 每几 tick 抖成 false（不兜就会断续、坡上方向一顿一顿）。起跳上升段 /
 	 *       真腾空 / 长距离坠落三种都不满足（详见那个方法），速度方向由惯性保持 —— 身体 / 模型照转
 	 *       （{@link #applyCarve} 只转 {@code BODY_YAW}），滑行路线一点都不弯；</li>
-	 *   <li><b>没在顶墙</b>：{@code horizontalCollision} 为假（理由见下）。</li>
+	 *   <li><b>没在顶墙</b>：{@link SkiGlide#isAgainstWall} 为假（理由见下）。</li>
 	 * </ul>
 	 *
-	 * <p><b>怎么掰</b>：用 {@link Mth#wrapDegrees} 取「板轴方向角 − 当前速度方向角」的最短角差
-	 * （两边都按 {@code atan2(z, x)} 口径），差 ≤ {@link #ALIGN_DEAD_ZONE_DEGREES} 0.05° 就当作对上、
-	 * 不写也不发包；否则把角差夹到 ±{@code 步长} 后用 {@link #rotateVelocity} <b>旋转</b>水平速度
-	 * （大小与 y 都不动、{@code hurtMarked = true}）—— 不是一步写成目标角，所以偏差可见、可追、不瞬移。
+	 * <p><b>怎么掰</b>：目标角就是板轴的方向角（{@code atan2(z, x)} 口径），交给
+	 * {@link SkiGlide#rotateHorizontalToward} —— 那个核心用 {@link Mth#wrapDegrees} 取最短角差，
+	 * 差 ≤ {@link SkiGlide#ALIGN_DEAD_ZONE_DEGREES} 0.05° 当作对上（不写也不发包），否则夹到 ±{@code 步长}
+	 * 再<b>旋转</b>水平速度（大小与 y 都不动、{@code hurtMarked = true}）—— 不是一步写成目标角，
+	 * 所以偏差可见、可追、不瞬移。<b>旋转公式 / 死区 / 写回只在那个核心里有一份</b>（双板同一条），
+	 * 这里只管「目标角取什么」「步长多大」「该不该掰」。
 	 *
-	 * <p><b>撞墙那一 tick 不掰</b>（{@code horizontalCollision} 为真就原样返回）：{@code Entity#move} 对碰撞
+	 * <p><b>撞墙那一 tick 不掰</b>（{@link SkiGlide#isAgainstWall} 为真就原样返回）：{@code Entity#move} 对碰撞
 	 * 方向做<b>逐轴裁剪</b> —— 这一 tick 刚掰过去的那点转角会在同一 tick 的 {@code move()} 里被整个削掉，
 	 * 位移一点没变，却把「板轴 vs 实际位移」的夹角白白拉开一次（法线垂直于板轴时最坏 90°：沿轴分量被清掉、
 	 * 只剩垂直分量）。更糟的是它还会打断 {@code SkiGlide} 的 {@code HIT_TICKS} 连续撞墙计数（板轴被掰歪后
 	 * 下一 tick 的速度方向不再撞同一条法线），{@code MOMENTUM_HIT_TICKS_BEFORE_DECAY} 3 tick 的门槛永远攒不满，
 	 * 顶墙连该有的减速都收不到。所以顶墙期间让板轴与速度都保持原样，离开墙那一 tick 再按正常步长收。
+	 * 「顶墙」这个判断本身只有 {@link SkiGlide#isAgainstWall} 一处（双板 / carve / 撞墙补速同一条）。
 	 * 现在<b>两道都跳</b>：{@link #applyCarve} 的「身体与速度同量旋转」在顶墙 tick 也一并跳过（A-1），
 	 * 只剩身体 / 模型转 —— 这样「撞墙那一 tick」三项（转速度、补速、回正）不再一半生效一半不生效。
 	 *
@@ -1144,26 +1147,21 @@ public final class SnowboardControl {
 		if (!isSpeedAlignable(entity)) {
 			return;   // 真腾空（起跳上升 / 跳崖 / 坠落）：速度方向由惯性保持，滑行路线一点都不弯
 		}
-		if (entity.horizontalCollision) {
+		if (SkiGlide.isAgainstWall(entity)) {
 			// 顶墙这一 tick 不掰：本 tick 掰出去的角度会被同 tick 的 move() 逐轴裁剪吃掉，
 			// 位移不变、只把「板轴 vs 位移」的夹角白白拉开一次（最坏 90°），还会打断连续撞墙计数。
 			return;
 		}
 
 		Vec3 axis = sideLocked(entityId, entity.getYRot(), boardSide(entity, keys), clientSide);
-		double curRad = Math.atan2(horizontal.z, horizontal.x);
-		double wantRad = Math.atan2(axis.z, axis.x);   // 板轴方向角（同一套 atan2(z, x) 口径）
-		float errDeg = Mth.wrapDegrees((float) (Math.toDegrees(wantRad) - Math.toDegrees(curRad)));
-		if (Math.abs(errDeg) <= ALIGN_DEAD_ZONE_DEGREES) {
-			return;   // 死区：差不到 0.05° 就别写、别发包（既防抖，也防每 tick 多发一份同步）
-		}
+		float targetDeg = (float) Math.toDegrees(Math.atan2(axis.z, axis.x));   // 板轴方向角（atan2(z, x) 口径）
 		// 步长：单板自己的基准 9.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 9.0，见本方法 javadoc），
 		// 最后夹到单次不越过半圈的硬上限（45°）。本 tick 身体转角由 applyCarve 写进 TURN_STEP_* 表。
 		float bodyTurn = Math.abs(table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).getOrDefault(entityId, 0.0F));
 		float maxStep = Math.min(ALIGN_MAX_STEP_DEGREES,
 				(float) Math.max(ALIGN_BASE_DEGREES_PER_TICK, bodyTurn));
-		float stepDeg = Mth.clamp(errDeg, -maxStep, maxStep);
-		rotateVelocity(entity, stepDeg);   // 按限幅后的角度**旋转**速度方向（大小与 y 都不动）
+		// 死区 / 旋转公式 / 写回与 hurtMarked 全在核心里（与双板同一份）
+		SkiGlide.rotateHorizontalToward(entity, targetDeg, maxStep);
 	}
 
 	/**
@@ -1204,7 +1202,7 @@ public final class SnowboardControl {
 	 * 速度方向最终对不对，由 {@link #alignCarveHeading} 在 tick 末尾每 tick 朝<b>板轴</b>限幅拉回来，
 	 * 与「从哪个方向进的弯」无关 —— 所以撞墙、蹭墙、从任意角度起弯都不用特殊处理。
 	 *
-	 * <p><b>撞墙那一 tick 不转速度方向（A-1）</b>，判据与回正是同一道（{@code horizontalCollision}）：
+	 * <p><b>撞墙那一 tick 不转速度方向（A-1）</b>，判据与回正是同一道（{@link SkiGlide#isAgainstWall}）：
 	 * 身体照转（{@code BODY_YAW} 是模型 / 板轴，不受位移裁剪影响），但速度方向这一步跳过。
 	 * 理由与 {@link #alignCarveHeading} 顶墙跳过完全一样 —— 这一 tick 转出去的分量会在<b>同一个</b>
 	 * {@code move()} 里被逐轴裁掉（α = 速度与墙面法线的夹角，存活模长 ≈ {@code |v|·sin α}：擦边 α≈80°
@@ -1264,7 +1262,7 @@ public final class SnowboardControl {
 			table(BODY_YAW_CLIENT, BODY_YAW_SERVER, clientSide)
 					.computeIfPresent(entityId, (id, yaw) -> yaw + delta);
 		}
-		if (isSpeedAlignable(entity) && !entity.horizontalCollision) {
+		if (isSpeedAlignable(entity) && !SkiGlide.isAgainstWall(entity)) {
 			// 可改速度方向（贴地，或坡面 onGround 抖动那一 tick）且这一 tick 没顶墙：身体与速度同量旋转。
 			// 撞墙 tick 跳过（A-1，理由见本方法 javadoc）：转出去的分量会被同 tick 的 move() 裁掉，纯白转 + 白掉速。
 			rotateVelocity(entity, delta);

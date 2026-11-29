@@ -703,10 +703,11 @@ public final class AlpineSkiControl {
 	 *   <li><b>没按 S</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
 	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；</li>
 	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向；</li>
-	 *   <li><b>没顶着墙</b>：{@code entity.horizontalCollision} 为真 → 不掰 —— <b>顶墙那一 tick 跳过</b>
-	 *       （与单板 {@code SnowboardControl#alignCarveHeading} 同一条理由）：这一 tick 刚掰过去的角度会在
-	 *       同一 tick 的 {@code Entity#move()} 里被逐轴裁剪吃掉，位移一点没变却把「身体前方 vs 实际位移」
-	 *       的夹角白白拉开一次；还会打断 {@code SkiGlide} 的 {@code HIT_TICKS} 连续撞墙计数。</li>
+	 *   <li><b>没顶着墙</b>：{@link SkiGlide#isAgainstWall} 为真 → 不掰 —— <b>顶墙那一 tick 跳过</b>
+	 *       （与单板 {@code SnowboardControl#alignCarveHeading} 同一条理由，判断本体也只有那一处）：这一 tick
+	 *       刚掰过去的角度会在同一 tick 的 {@code Entity#move()} 里被逐轴裁剪吃掉，位移一点没变却把
+	 *       「身体前方 vs 实际位移」的夹角白白拉开一次；还会打断 {@code SkiGlide} 的 {@code HIT_TICKS}
+	 *       连续撞墙计数。</li>
 	 * </ol>
 	 */
 	private static boolean canAlignOnGround(Entity entity, Input input) {
@@ -723,7 +724,7 @@ public final class AlpineSkiControl {
 		if (motion.x * motion.x + motion.z * motion.z <= 1.0E-4D) {
 			return false;
 		}
-		return !entity.horizontalCollision;   // 顶墙 tick 不掰（见本方法 javadoc 第 5 条）
+		return !SkiGlide.isAgainstWall(entity);   // 顶墙 tick 不掰（见本方法 javadoc 第 5 条）
 	}
 
 	/**
@@ -744,12 +745,18 @@ public final class AlpineSkiControl {
 	 * （绕 Y 旋转水平分量，{@code y} 原样保留），写回 {@code setDeltaMovement} 并置
 	 * {@code hurtMarked = true}（服务端不置会被客户端的移动预测抹掉；客户端不置则服务端那边不知道速度变了）。
 	 *
-	 * <p><b>端由 {@code entity.level().isClientSide()} 决定</b>：{@code BODY_YAW} 读<b>本端</b>那张表
-	 * （{@link #BODY_YAW_CLIENT} / {@link #BODY_YAW_SERVER}，{@code clientSide} 参数就是这个布尔）。
-	 * 残差用 {@link Mth#wrapDegrees(float)} 算（−180…180），所以「已经转过身」时也是走<b>短的那条</b>弧、
-	 * 不会绕远路；每 tick 最多转 {@link #ALIGN_DEGREES_PER_TICK} 9.0° ≈ 180°/s。
-	 * 方向角与 {@code BODY_YAW} 同一套参数化：{@code 方向角 = atan2(−x, z)}，yaw 增大 ＝ 向右转
-	 * （与 {@code SnowboardControl#rotateVelocity} 的旋转公式一致）。
+	 * <p><b>数学核心是 {@link SkiGlide#rotateHorizontalToward}</b>（与单板 {@code alignCarveHeading} 同一份）：
+	 * 残差用 {@link Mth#wrapDegrees(float)} 取最短弧（所以「已经转过身」时不会绕远路）、夹到
+	 * {@link #ALIGN_DEGREES_PER_TICK} 9.0° ≈ 180°/s、绕 Y 旋转水平分量、写回并置 {@code hurtMarked}。
+	 * 目标角由本方法自己算：{@code BODY_YAW}（拿不到锁时用玩家 yaw 兜底），读<b>本端</b>那张表
+	 * （{@link #BODY_YAW_CLIENT} / {@link #BODY_YAW_SERVER}，{@code clientSide} 就是那个布尔）。
+	 *
+	 * <p><b>角度换算</b>：{@code BODY_YAW} 是 {@code 方向角 = atan2(−x, z)} 口径（yaw 增大 ＝ 向右转），
+	 * 核心用的是 {@code atan2(z, x)}，两者差恒定 90°，所以目标角传 {@code yaw + 90}（旋转公式两边相同）。
+	 *
+	 * <p><b>合并后多了一条 0.05° 死区</b>（{@link SkiGlide#ALIGN_DEAD_ZONE_DEGREES}，两块板共用）：以前这里
+	 * 每 tick 无条件写一次速度（残差多小都写），现在角差 ≤ 0.05° 就不写、不发包 —— 已经对齐时少一份同步，
+	 * 旋转量与改前不可分辨（0.05° 在 0.55 格/tick 下每 tick 只差不到 0.001 格位移，远在客户端移动预测的容差里）。
 	 *
 	 * <p><b>服务端与客户端各跑一遍</b>（{@link SkiGlide} 的双板分支 + {@code client/SkisClient} 的
 	 * {@code END_CLIENT_TICK}，客户端只对<b>本机玩家</b>跑；与单板 {@code SnowboardControl#alignCarveHeading}
@@ -774,16 +781,9 @@ public final class AlpineSkiControl {
 			return;
 		}
 		boolean clientSide = entity.level().isClientSide();   // 带 Entity 的调用点直接取端
-		Vec3 motion = entity.getDeltaMovement();
-		double current = Math.toDegrees(Math.atan2(-motion.x, motion.z));
 		float yaw = bodyYaw(entity.getId(), entity.getYRot(), clientSide);   // 每端读自己那张表
-		float residual = Mth.wrapDegrees((float) (yaw - current));
-		double step = Mth.clamp(residual, -ALIGN_DEGREES_PER_TICK, ALIGN_DEGREES_PER_TICK);
-		double rad = Math.toRadians(step);
-		double cos = Math.cos(rad);
-		double sin = Math.sin(rad);
-		entity.setDeltaMovement(motion.x * cos - motion.z * sin, motion.y, motion.z * cos + motion.x * sin);
-		entity.hurtMarked = true;
+		// yaw 是 atan2(−x, z) 口径、核心吃 atan2(z, x)：加 90° 换算（残差与旋转量完全等价）
+		SkiGlide.rotateHorizontalToward(entity, yaw + 90.0F, (float) ALIGN_DEGREES_PER_TICK);
 	}
 
 	/**
