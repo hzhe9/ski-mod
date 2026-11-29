@@ -29,7 +29,8 @@ import net.minecraft.world.phys.Vec3;
  * 两个都要生效 —— W 照旧前进，转向交给 A / D；追视角 4.8°/tick 比 A / D 的 4.0°/tick 大，一起写会互相抵消。
  *
  * <p><b>落地 / 转向 / 撞墙全走同一套回正</b>：可改速度方向（{@link SkiGlide#isNearGroundForSpeed}，
- * 与单板同一条口径）且没按 S 时，把<b>速度方向</b>朝<b>身体轴线</b>（前 / 后两侧里离当前速度更近的那一例）
+ * 与单板同一条口径）且没按反向键（正向按 S、反脚按 W 都是刹车，见 {@link #canAlignOnGround} 第 3 条）时，
+ * 把<b>速度方向</b>朝<b>身体轴线</b>（前 / 后两侧里离当前速度更近的那一例）
  * 每 tick 限幅转一步（{@link #shouldAlignOnGround} / {@link #alignVelocity}，由 {@link SkiGlide} 的双板分支
  * 在整 tick <b>最后一个</b>写速度的位置调用）—— 转完身落地，方向立刻跟上，不靠 {@code GlideSteering.steer}
  * 慢慢摆。步长 ＝ {@code min(ALIGN_MAX_STEP_DEGREES 45°, max(ALIGN_DEGREES_PER_TICK 5.0°, |本 tick 身体转角|))}，
@@ -309,18 +310,24 @@ public final class AlpineSkiControl {
 	private static final double MOMENTUM_DECAY = 0.998D;
 
 	/**
-	 * <b>双板刹车</b>：按住 S（且还在往前滑）时，动量与速度每 tick 保留的比例。
+	 * <b>双板刹车</b>：按住 S（且还在往前滑）、或<b>反脚时按住 W（且还在往后滑）</b>时，
+	 * 动量与速度每 tick 保留的比例。
 	 *
 	 * <p>0.92 → 1 秒（20 tick）剩 {@code 0.92^20 ≈ 19%}，约 1 秒内从满速刹到走。
 	 * 想更利落改 0.90、想更轻改 0.96。<b>只服务双板</b>，单板的摩擦看 {@link SnowboardControl}。
+	 * 两个方向共用这一个数：正向按 S 与反脚按 W 是同一个动作的两侧，刹得一样狠。
 	 */
 	private static final double BRAKE_DECAY = 0.92D;
 
 	/**
-	 * <b>双板刹车</b>的判定阈值：速度方向与视角前方（水平）的点积超过它，就算「还在往前滑」。
+	 * <b>双板刹车</b>的判定阈值：速度方向与<b>身体轴线</b>（水平）的点积超过它（正向）／
+	 * 低于它的相反数（反脚），就算「还在沿这一侧滑」。
 	 *
-	 * <p>也就是夹角小于约 72°：此时按 S 是<b>刹车</b>（只减速、不拨方向）；
-	 * 低于它（已经横着滑 / 在倒滑）按 S 才是真的「往后走」。
+	 * <p>也就是与<b>身体前方</b>夹角小于约 72° ⇒ 按 S 是<b>刹车</b>（只减速、不拨方向）；
+	 * 与<b>身体后方</b>夹角同样小于约 72°（点积 &lt; −{@link #BRAKE_MIN_ALIGN}，见
+	 * {@link #isMovingBackward(Entity)}）⇒ <b>按 W 也是刹车</b>，与正向完全对称。
+	 * 中间 {@code [−0.3, +0.3]}（与身体轴线夹角 &gt; 72°，横着滑）两边都不算刹车 —— 那时按 S 是真的
+	 * 「往后走」、按 W 是真的「往前滑」。
 	 */
 	private static final double BRAKE_MIN_ALIGN = 0.3D;
 
@@ -334,7 +341,8 @@ public final class AlpineSkiControl {
 	 * 锁侧后残差恒 ≤ 120°，5.0°/tick（90°/s）下最坏 120° 要 24 tick ＝ 1.2 s 就贴上身体轴线
 	 * （常见情形残差 ≤ 90° 时 18 tick ＝ 0.9 s；180° 需 36 tick ＝ 1.8 s）。
 	 *
-	 * <p>只转方向、不动大小；按 S（刹车 / 倒滑）那一 tick 不对齐（见 {@link #shouldAlignOnGround}）。
+	 * <p>只转方向、不动大小；按反向键（正向 S ＝ 刹车 / 倒滑、反脚 W ＝ 刹车）那一 tick 不对齐
+	 * （见 {@link #canAlignOnGround}）。
 	 * 调手感：调「落地后方向跟上得多快」；单板那一侧是 {@code SnowboardControl} 的
 	 * {@code ALIGN_BASE_DEGREES_PER_TICK}（5.0，<b>两块板各一个常量、互不影响</b>，数值统一但不要合并）。
 	 *
@@ -709,18 +717,58 @@ public final class AlpineSkiControl {
 		return BRAKE_DECAY;
 	}
 
-	/** 速度方向与<b>身体前方</b>（水平）的点积 &gt; {@link #BRAKE_MIN_ALIGN} 就算「还在往前滑」。 */
+	/**
+	 * <b>服务端包装</b>：与 {@link #isMovingForward(Entity)} 同一份实现，只把 {@code ServerPlayer} 接上去
+	 * （{@link SkiGlide} 的双板分支、{@link GlideSteering#desiredDirection} 都是服务端调用点）。
+	 */
 	public static boolean isMovingForward(ServerPlayer player) {
-		Vec3 motion = player.getDeltaMovement();
+		return isMovingForward((Entity) player);
+	}
+
+	/**
+	 * 速度方向与<b>身体前方</b>（水平）的点积 &gt; {@link #BRAKE_MIN_ALIGN} 就算「还在往前滑」
+	 * —— 此时按 S 是刹车（见 {@link SkiGlide} 的双板刹车分支）。
+	 *
+	 * <p><b>两端通用</b>：按 {@code entity.level().isClientSide()} 选本端那张 {@code BODY_YAW}
+	 * （与 {@link #alignVelocity(Entity, Input)} 同一套选表写法），所以客户端 / 服务端都能问。
+	 * 用<b>身体朝向</b>而不是视角：双板视角可以独立于滑行方向，拿视角判「在往前滑」会在转过身后失效。
+	 */
+	public static boolean isMovingForward(Entity entity) {
+		return bodyAxisAlignment(entity) > BRAKE_MIN_ALIGN;
+	}
+
+	/**
+	 * <b>反脚（倒滑）判据 —— 与 {@link #isMovingForward(Entity)} 完全对称</b>：速度方向与<b>身体前方</b>
+	 * （水平）的点积 &lt; <b>−{@link #BRAKE_MIN_ALIGN}</b>（即与身体<b>后方</b>的夹角同样小于约 72°）
+	 * 就算「还在往后滑」—— 此时按 W 是刹车，与「往前滑时按 S 刹车」是同一件事的两侧。
+	 *
+	 * <p><b>同一张 {@code BODY_YAW} 表、同一个阈值</b>（不新开常量、不改任何现有数值）：
+	 * 两段区间 {@code (> +0.3, < −0.3)} 关于 0 对称，中间 {@code [−0.3, +0.3]}（横向滑，与身体轴线
+	 * 夹角 &gt; 72°）两边都不算 —— 那一档按键才是真的「换方向 / 起步」。
+	 * 两端通用，选表方式同 {@link #isMovingForward(Entity)}。
+	 */
+	public static boolean isMovingBackward(Entity entity) {
+		return bodyAxisAlignment(entity) < -BRAKE_MIN_ALIGN;
+	}
+
+	/**
+	 * 速度单位向量与<b>身体前方</b>单位向量（都在水平面上）的点积，{@code +1 ＝ 正对前方}、
+	 * {@code −1 ＝ 正对后方}；没有水平速度时返回 {@code 0}（既不是往前也不是往后 ——
+	 * 两个判据都因 {@link #BRAKE_MIN_ALIGN} 0.3 而不成立）。
+	 *
+	 * <p>{@link #isMovingForward(Entity)} / {@link #isMovingBackward(Entity)} 共用的唯一一份取值逻辑，
+	 * 不复制成两份。
+	 */
+	private static double bodyAxisAlignment(Entity entity) {
+		Vec3 motion = entity.getDeltaMovement();
 		Vec3 horizontal = new Vec3(motion.x, 0.0D, motion.z);
 		if (horizontal.lengthSqr() < 1.0E-6D) {
-			return false;
+			return 0.0D;
 		}
-		// 用身体朝向而不是视角：双板现在视角可以独立于滑行方向，拿视角判「在往前滑」会在转过身后失效
-		// 只在服务端跑（ServerPlayer）-> 读服务端那张表
-		float yaw = bodyYaw(player.getId(), player.getYRot(), false) * Mth.DEG_TO_RAD;
+		// 用身体朝向而不是视角（理由见 isMovingForward(Entity)）；按端读自己那张 BODY_YAW
+		float yaw = bodyYaw(entity.getId(), entity.getYRot(), entity.level().isClientSide()) * Mth.DEG_TO_RAD;
 		Vec3 front = new Vec3(-Mth.sin(yaw), 0.0D, Mth.cos(yaw));
-		return horizontal.normalize().dot(front) > BRAKE_MIN_ALIGN;
+		return horizontal.normalize().dot(front);
 	}
 
 	// ---------------------------------------------------------------- 落地对齐（双板专用）
@@ -737,8 +785,11 @@ public final class AlpineSkiControl {
 	 *       或脚底往下 {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）内有碰撞方块且 {@code vy ≤ 0}
 	 *       （后者兜坡面 {@code onGround} 抖动那几 tick；{@code vy ≤ 0} 把起跳 / 上升段挡住）。
 	 *       真腾空 / 跳崖时仍不掰方向（空中改速度方向会把人「拽」着走）；</li>
-	 *   <li><b>没按 S</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
-	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；</li>
+	 *   <li><b>没按「反向键」</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
+	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；
+	 *       <b>对称的一条</b>：{@code input.forward()} 且 {@link #isMovingBackward(Entity)} 为真（反脚刹车）
+	 *       也返回 false —— 否则按 W 会先把倒滑速度沿短弧摆回前面（用户实测的「掰回前方」），
+	 *       而刹车分支要的是先刹住倒滑、刹到停了才换成往前滑。横着滑（两个判据都不成立）时按 W 照旧摆方向。</li>
 	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向；</li>
 	 *   <li><b>没顶着墙</b>：{@link SkiGlide#isAgainstWall} 为真 → 不掰 —— <b>顶墙那一 tick 跳过</b>
 	 *       （与单板 {@code SnowboardControl#alignCarveHeading} 同一条理由，判断本体也只有那一处）：这一 tick
@@ -754,7 +805,9 @@ public final class AlpineSkiControl {
 		if (!SkiGlide.isNearGroundForSpeed(entity)) {
 			return false;
 		}
-		if (input != null && input.backward()) {
+		// 反向键那一 tick 不回正（双向对称）：正向按 S ＝ 刹车 / 倒滑；反脚按 W ＝ 刹车。
+		// 反脚那条必须带 isMovingBackward —— 横着滑时按 W 仍是「往前摆方向」，不能一并挡掉。
+		if (input != null && (input.backward() || (input.forward() && isMovingBackward(entity)))) {
 			return false;
 		}
 		Vec3 motion = entity.getDeltaMovement();

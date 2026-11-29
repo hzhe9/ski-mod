@@ -773,7 +773,8 @@ public final class SkiGlide {
 		// ——— 双板 ———
 		// 按 S 且还在往前滑 ＝ 刹车：动量与速度一起按 BRAKE_DECAY 衰减，方向不翻。
 		// （以前的写法把 S 也当成「想往后走」，于是高速按 S 只会把速度方向拨反，一点没减下来。）
-		boolean braking = keys != null && keys.backward() && AlpineSkiControl.isMovingForward(player);
+		// 反脚按 W 与正向按 S 是同一个动作的两侧：都共用 BRAKE_DECAY 与 BRAKE_MIN_ALIGN，只是作用在相反的行进方向上。
+		boolean braking = keys != null && ((keys.backward() && AlpineSkiControl.isMovingForward(player)) || (keys.forward() && AlpineSkiControl.isMovingBackward(player)));
 		if (braking) {
 			// 刹车：方向**不翻**（只按比例缩），y 分量不动
 			double braked = speed * AlpineSkiControl.brakeDecay();

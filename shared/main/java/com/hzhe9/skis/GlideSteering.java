@@ -64,15 +64,16 @@ public final class GlideSteering {
 		if (SnowboardControl.isSnowboard(player)) {
 			return null;   // 单板：人板一体站定，按键不参与方向
 		}
-		// 双板：W 前进 / S 刹车或后退（沿**身体前方**），A / D 只转身体
+		// 双板：W 前进 / S 刹车或后退（沿**身体前方／后方**），A / D 只转身体
 		// （身体朝向由 AlpineSkiControl.BODY_YAW 持有，客户端与服务端每 tick 各转一步；**客户端视角跟着一起转**，
 		// 同速同向 —— 由 client/SkiViewSmoothing 按帧写 yRot，这一份「视角跟转」不影响服务端的方向判定）。
-		// 这里只回答「想往哪个方向」：
-		//   W        → 沿身体前方；
-		//   S 且还在往前滑（速度与身体同向）→ 返回 null ＝ 交给 SkiGlide 的刹车分支减速，**不拨方向**；
-		//   S 且已经停住 / 在倒滑     → 沿身体后方（真的往后走）；
-		//   只按 A/D（在转）          → 朝身体前方把速度方向摆过去；
-		//   都没按                    → null（方向不变）。
+		// 这里只回答「想往哪个方向」，且按对称的「一侧刹车、一侧真走」来分：
+		//   W（与身体同向）        → 沿身体前方；
+		//   S 且还在往前滑         → 返回 null ＝ 交给 SkiGlide 的刹车分支减速，**不拨方向**；
+		//   S 且已经停住 / 在倒滑  → 沿身体后方（真的往后走）；
+		//   W 且正在倒滑（反脚）   → 返回 null ＝ 同样交给 SkiGlide 的刹车分支减速，**不拨方向**；
+		//   只按 A/D（在转）       → 朝身体前方把速度方向摆过去；
+		//   都没按                 → null（方向不变）。
 		// 注意：MC 的水平朝向向量是 (-sin yaw, cos yaw)，yaw 增大 ＝ 向右转（不是左转）。
 		double forward = (input.forward() ? 1.0D : 0.0D) - (input.backward() ? 1.0D : 0.0D);
 		if (forward < 0.0D) {
@@ -80,6 +81,10 @@ public final class GlideSteering {
 			if (AlpineSkiControl.isMovingForward(player)) {
 				return null;
 			}
+		}
+		if (forward > 0.0D && AlpineSkiControl.isMovingBackward(player)) {
+			// W（反脚）：与「正向按 S」对称 —— 正在倒滑时按 W 也是刹车，不拨方向，交给刹车分支
+			return null;
 		}
 		if (forward == 0.0D && !input.left() && !input.right()) {
 			return null;
