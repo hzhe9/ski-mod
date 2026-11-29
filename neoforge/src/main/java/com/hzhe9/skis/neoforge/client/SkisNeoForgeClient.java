@@ -80,6 +80,14 @@ public final class SkisNeoForgeClient {
 	}
 
 	@SubscribeEvent
+	public static void onClientTickStart(ClientTickEvent.Pre event) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.level != null) {
+			SkisClient.clientTickStart(client);   // 临时调试：本 tick 开头的 velAngle
+		}
+	}
+
+	@SubscribeEvent
 	public static void onClientTick(ClientTickEvent.Post event) {
 		Minecraft client = Minecraft.getInstance();
 		if (client.level != null) {

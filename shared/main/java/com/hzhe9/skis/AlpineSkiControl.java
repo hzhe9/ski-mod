@@ -765,6 +765,34 @@ public final class AlpineSkiControl {
 	}
 
 	/**
+	 * <b>只给临时调试日志用</b>（前缀 {@code skis-align-debug}，<b>定位完随日志一起删</b>）：
+	 * 这一 tick {@link #canAlignOnGround} 会不会跑，以及不跑的原因码。
+	 *
+	 * <p>0 ＝ 会跑（{@code canAlignOnGround} 返回 true）、1 ＝ {@code SkiAir.isStunned}、
+	 * 2 ＝ 不近地（{@code SkiGlide.isNearGroundForSpeed} 为假）、3 ＝ 按着 S（{@code input.backward()}）、
+	 * 4 ＝ 水平速度平方 ≤ {@code 1.0E-4}、5 ＝ 顶墙（{@code SkiGlide.isAgainstWall}）。
+	 *
+	 * <p><b>判据顺序与 {@link #canAlignOnGround} 逐条一致</b>，只是把「return false」换成原因码；
+	 * 方法体<b>只读</b> —— 不写任何表、不推进任何状态、不改速度。
+	 */
+	public static int debugAlignGate(Entity entity, Input input) {
+		if (SkiAir.isStunned(entity.getId())) {
+			return 1;
+		}
+		if (!SkiGlide.isNearGroundForSpeed(entity)) {
+			return 2;
+		}
+		if (input != null && input.backward()) {
+			return 3;
+		}
+		Vec3 motion = entity.getDeltaMovement();
+		if (motion.x * motion.x + motion.z * motion.z <= 1.0E-4D) {
+			return 4;
+		}
+		return SkiGlide.isAgainstWall(entity) ? 5 : 0;
+	}
+
+	/**
 	 * <b>这一 tick 要不要做「贴地对齐」</b>（服务端包装，{@link SkiGlide} 的双板分支在用；判据见
 	 * {@link #canAlignOnGround}）。
 	 *

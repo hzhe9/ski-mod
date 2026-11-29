@@ -42,6 +42,7 @@ public class SkisFabricClient implements ClientModInitializer {
 		SkisClient.initClient();
 
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> SkisClient.onClientJoin(client));
+		ClientTickEvents.START_CLIENT_TICK.register(SkisClient::clientTickStart);   // 临时调试：本 tick 开头的 velAngle
 		ClientTickEvents.END_CLIENT_TICK.register(SkisClient::clientTick);
 
 		// 脚上的板：模型层 + 脚部外观渲染器（两块板只有参数不同，装配单在共享代码里）

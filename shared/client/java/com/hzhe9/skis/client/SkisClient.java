@@ -80,7 +80,38 @@ public class SkisClient {
 						SnowboardModel::createLayerDefinition, SnowboardModel::new, "item/snowboard", "snowboard"));
 	}
 
-	/** 每 tick 的客户端驱动：换世界清理 → 粒子 / 声音 → 每个玩家的运动 → 本机姿态。 */
+	/**
+	 * <b>临时调试表</b>（前缀 {@code skis-align-debug}，定位完随日志一起删）：本 tick <b>开头</b>
+	 * （{@code START_CLIENT_TICK}，玩家实体 travel 之前）记下的本机玩家 {@code velAngle}。
+	 *
+	 * <p>用来回答「END_CLIENT_TICK 掰完的角度，到下一 tick 开头是否被改回去」：
+	 * 与 {@link #PREV_END_VEL} 一起看，两者不等说明客户端刚掰的方向被服务端
+	 * {@code ClientboundSetEntityMotionPacket} 整份覆盖了。
+	 */
+	private static final java.util.Map<Integer, Float> START_VEL = new java.util.HashMap<>();
+
+	/** <b>临时调试表</b>：上一 tick <b>结束</b>（{@code debugAlign} 打日志那一刻）的 {@code velAngle}。 */
+	private static final java.util.Map<Integer, Float> PREV_END_VEL = new java.util.HashMap<>();
+
+	/**
+	 * <b>临时调试用</b>（{@code START_CLIENT_TICK}，定位完随日志一起删）：本 tick 开头、玩家实体
+	 * {@code travel} 之前，把本机玩家的 {@code velAngle}（与日志同一口径 {@code atan2(-x, z)}）记进
+	 * {@link #START_VEL} —— 拿到的是「上一 tick 掰完之后留下、本 tick 还没被任何一种写入碰过」的方向。
+	 *
+	 * <p>只记本机玩家；不判滑行 / 板种（判据全在 {@link #debugAlign} 里）。
+	 */
+	public static void clientTickStart(Minecraft client) {
+		LocalPlayer self = client.player;
+		if (self == null) {
+			return;
+		}
+		Vec3 motion = self.getDeltaMovement();
+		START_VEL.put(self.getId(),
+				(float) Math.toDegrees(Math.atan2(-motion.x, motion.z)));
+	}
+
+	/**
+	 * 每 tick 的客户端驱动：换世界清理 → 粒子 / 声音 → 每个玩家的运动 → 本机姿态。 */
 	public static void clientTick(Minecraft client) {
 		// 换世界 / 换维度 / 重连：先把上一份世界里的 id 状态整表丢掉（见 resetWorldState）
 		if (client.level != trackedLevel) {
@@ -372,7 +403,16 @@ public class SkisClient {
 	 * <b>只在 {@code |residual| > 0.5°} 时打</b>（{@code residual} ＝ 身体朝向 − 速度方向角），
 	 * 所以一次几秒的复现大约几十行。字段顺序 / 位数固定（逗号分隔）：
 	 * {@code onGround, terrainGap(2), snowGap(2), stunned, horizontalCollision, backward,
-	 * speed(3), bodyYaw(1), velAngle(1), residual(1), side}。
+	 * speed(3), bodyYaw(1), velAngle(1), residual(1), side, vy(3), y(2), startVel(1),
+	 * prevEndVel(1), gate}。
+	 *
+	 * <p>追加的五个（{@code vy / y / startVel / prevEndVel / gate}）：{@code vy} ＝ {@code motion.y}、
+	 * {@code y} ＝ {@code self.getY()}；{@code startVel} 是本 tick <b>开头</b>（{@code START_CLIENT_TICK}，
+	 * travel 之前）记下的 {@code velAngle}、{@code prevEndVel} 是上一 tick <b>结束</b>（本方法打日志那一刻）
+	 * 的 {@code velAngle}（没有就都打 0）—— 两者不等即说明「END 掰完的方向到下一 tick 开头被改回去了」
+	 * （怀疑是服务端 {@code ClientboundSetEntityMotionPacket} 整份覆盖）；
+	 * {@code gate} ＝ {@link AlpineSkiControl#debugAlignGate} 的原因码（0 会跑 / 1 stunned / 2 不近地 /
+	 * 3 按着 S / 4 速度太小 / 5 顶墙），用来确认客户端那一路 align 到底有没有跑。
 	 *
 	 * <p>读数来源：{@code terrainGap} / {@code snowGap} 读 {@link SkiGlide#scanGround}（与落地对齐 /
 	 * 滑行音 / 扬雪同一份扫描）；{@code bodyYaw} 读客户端那张 {@code BODY_YAW}；
@@ -394,13 +434,16 @@ public class SkisClient {
 		}
 		float bodyYaw = AlpineSkiControl.bodyYaw(self.getId(), self.getYRot(), true);
 		float velAngle = (float) Math.toDegrees(Math.atan2(-motion.x, motion.z));
+		// 上一 tick END 的值先读出来，再用本 tick END 的值覆盖（下一 tick 读到的就是它）
+		float prevEndVel = PREV_END_VEL.getOrDefault(self.getId(), 0.0F);
+		PREV_END_VEL.put(self.getId(), velAngle);
 		float residual = Mth.wrapDegrees(bodyYaw - velAngle);
 		if (Math.abs(residual) <= 0.5F) {
 			return;   // 已经对齐：不打（限频就靠这一条）
 		}
 		SkiGlide.GroundScan scan = SkiGlide.scanGround(self);
 		Input keys = self.input.keyPresses;
-		SkisMod.LOGGER.info("[skis-align-debug] {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}",
+		SkisMod.LOGGER.info("[skis-align-debug] {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}",
 				self.onGround() ? 1 : 0,
 				String.format(java.util.Locale.ROOT, "%.2f", scan.terrainGap()),
 				String.format(java.util.Locale.ROOT, "%.2f", scan.snowGap()),
@@ -411,7 +454,12 @@ public class SkisClient {
 				String.format(java.util.Locale.ROOT, "%.1f", bodyYaw),
 				String.format(java.util.Locale.ROOT, "%.1f", velAngle),
 				String.format(java.util.Locale.ROOT, "%.1f", residual),
-				(int) AlpineSkiControl.lockedAlignSide(self.getId(), true));
+				(int) AlpineSkiControl.lockedAlignSide(self.getId(), true),
+				String.format(java.util.Locale.ROOT, "%.3f", motion.y),
+				String.format(java.util.Locale.ROOT, "%.2f", self.getY()),
+				String.format(java.util.Locale.ROOT, "%.1f", START_VEL.getOrDefault(self.getId(), 0.0F)),
+				String.format(java.util.Locale.ROOT, "%.1f", prevEndVel),
+				AlpineSkiControl.debugAlignGate(self, keys));
 	}
 
 	/**
@@ -436,5 +484,8 @@ public class SkisClient {
 		HeadTurnSmoothing.forgetAll();
 		// 板轴同步的「上一份发出去的值」也作废：新世界里本机那份轴会重新锁，必须整份重发一次
 		axisSent = false;
+		// 临时调试表（[skis-align-debug]）：旧世界的 id 再也回不来，整份丢掉
+		START_VEL.clear();
+		PREV_END_VEL.clear();
 	}
 }
