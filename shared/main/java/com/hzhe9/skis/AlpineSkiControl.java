@@ -33,11 +33,13 @@ import net.minecraft.world.phys.Vec3;
  * {@link #ALIGN_DEGREES_PER_TICK} 度（{@link #shouldAlignOnGround} / {@link #alignVelocity}，
  * 由 {@link SkiGlide} 的双板分支调用）—— 转完身落地，方向立刻跟上，不靠 {@code GlideSteering.steer} 慢慢摆。
  * 双向对齐是<b>为了倒滑</b>：双板能滑得与身体反着来（倒滑），只认「身体前方」会在松手那一刻把倒滑拽正；
- * 换侧带 {@link #ALIGN_REVERSE_HYSTERESIS_DEGREES} 15° 迟滞，侧滑（残差 ≈ 90°）时不会两侧来回翻。
+ * 换侧要当前侧残差超过 {@link #ALIGN_SIDE_SWITCH_DEGREES} 120°（等价于另一侧已近到 < 60°）才翻，
+ * 侧滑（残差 ≈ 90°）时不会两侧来回翻；偏角落在 90°–120° 之间时<b>不翻侧</b>，速度方向沿长弧往原侧回正
+ * （手感是「往回拽」而不是「直接变倒滑」），见该常量的 javadoc。
  *
  * <p><b>转向期间速度方向由身体朝向推导</b>（{@link #alignTurnHeading}）：只要这一 tick {@code BODY_YAW}
  * 真的被 {@link #turnBody} / {@link #turnTowardView} 转过，整 tick 末尾就把水平速度方向<b>直接写成</b>
- * 「入弯方向角 + 身体累计转角」—— 模型转多少、速度方向就转多少。上面那条 {@code alignVelocity} 是 7.0°/tick 的（双向对齐，残差恒 ≤ 90°）
+ * 「入弯方向角 + 身体累计转角」—— 模型转多少、速度方向就转多少。上面那条 {@code alignVelocity} 是 7.0°/tick 的（双向对齐，锁侧后残差恒 ≤ 120°）
  * <b>限幅趋近</b>，空中 / 按 S 时干脆不跑，所以只靠它速度会落后于身体；末尾这一道锁定把偏角钉在「入弯时的
  * 身体−速度偏角」上，不再逐 tick 拉大。<b>只在地面上生效</b>：空中身体照旧能转，但速度方向由惯性保持、
  * 一点都不改（不然下落加速会沿转身后的新朝向叠加）。<b>与单板的 {@code SnowboardControl#alignCarveHeading}
@@ -355,9 +357,10 @@ public final class AlpineSkiControl {
 	 * 每 tick 最多掰这么多度 —— <b>7.0°/tick ≈ 140°/s</b>。
 	 *
 	 * <p>目标不再是「身体前方」而是<b>身体轴线取近侧</b>（{@link #alignVelocity}：前 ＝ {@code BODY_YAW}、
-	 * 后 ＝ {@code BODY_YAW + 180}，取离当前速度更近的那一例，换侧过
-	 * {@link #ALIGN_REVERSE_HYSTERESIS_DEGREES} 15° 迟滞）—— <b>双板能倒滑</b>，倒着滑松手不会被拽正。
-	 * 因为残差恒 ≤ 90°，7.0°/tick 下最坏 90° 也只要 13 tick ≈ 0.65 s 就贴上身体轴线。
+	 * 后 ＝ {@code BODY_YAW + 180}，取离当前速度更近的那一例，换侧要当前侧残差超过
+	 * {@link #ALIGN_SIDE_SWITCH_DEGREES} 120° 才翻）—— <b>双板能倒滑</b>，倒着滑松手不会被拽正。
+	 * 锁侧后残差恒 ≤ 120°，7.0°/tick 下最坏 120° 也只要 18 tick ≈ 0.9 s 就贴上身体轴线
+	 * （常见情形残差 ≤ 90°，13 tick ≈ 0.65 s）。
 	 *
 	 * <p>只转方向、不动大小；按 S（刹车 / 倒滑）那一 tick 不对齐（见 {@link #shouldAlignOnGround}）。
 	 * 调手感：调「落地后方向跟上得多快」；单板那一侧是 {@code SnowboardControl} 的
@@ -370,17 +373,24 @@ public final class AlpineSkiControl {
 	static final double ALIGN_DEGREES_PER_TICK = 7.0D;
 
 	/**
-	 * <b>双板对齐目标换侧的迟滞</b>（度，<b>15.0</b>）：{@link #alignVelocity} 的目标是「身体轴线取近侧」
+	 * <b>双板对齐目标的换侧阈值</b>（度，<b>120.0</b>）：{@link #alignVelocity} 的目标是「身体轴线取近侧」
 	 * （前 ＝ {@code BODY_YAW}、后 ＝ {@code BODY_YAW + 180}），而两侧的分界就在残差 90° ——
 	 * 侧着滑（速度与身体轴垂直）时两侧距离几乎相等，逐 tick 取近侧会让目标在 0° 与 180° 之间来回翻、
-	 * 速度方向跟着抖。所以<b>已经存过一侧</b>时，只有「另一侧比当前侧近超过这个角」才翻；
-	 * 没存过才直接取近的那侧。
+	 * 速度方向跟着抖。
+	 *
+	 * <p><b>规则（两侧对称）</b>：已经锁过一侧时，<b>只有当前侧的残差绝对值超过这个角才翻到另一侧</b>
+	 * （等价于「另一侧必须已经近到 &lt; 180° − 120° ＝ 60°」）；<b>没锁过侧</b>（刚上板 / 刚清表）仍直接取近的那侧
+	 * （残差 ≤ 90° 取前，否则取后）。正滑与倒滑用同一条阈值：与身体前方的偏角超过 ±120° 才切到倒滑目标，
+	 * 倒滑下与后方的偏角超过 ±120° 才切回正滑。
+	 *
+	 * <p><b>已知副作用：90°–120° 这一段是「往回拽」</b>。偏角落在 90°–120° 之间时当前侧残差仍 ≤ 120°、
+	 * <b>不翻侧</b>，速度方向于是沿长弧往<b>原侧</b>回正 —— 手感是「被往回拽」，而不是「直接变倒滑」。
+	 * 想更早变倒滑就调小（90° 附近＝一过中线就翻），想更顽固就调大。
 	 *
 	 * <p>它也顺手挡住一条误伤：身体转了 180° 但还在往前滑时，两侧距离在 0° 附近（速度正对
-	 * {@code BODY_YAW + 180}），目标落在「后方」＝ 与当前速度同向，<b>不会把向前的滑行拽成倒滑</b>；
-	 * 反过来，从前方一侧慢慢侧滑过去时，残差要超过 90° + 15° 才换侧，中途不会翻。
+	 * {@code BODY_YAW + 180}），目标落在「后方」＝ 与当前速度同向，<b>不会把向前的滑行拽成倒滑</b>。
 	 */
-	static final double ALIGN_REVERSE_HYSTERESIS_DEGREES = 15.0D;
+	static final double ALIGN_SIDE_SWITCH_DEGREES = 120.0D;
 
 	/** <b>客户端</b>那张表：实体 id → 对齐目标落在身体轴线的哪一侧（{@code +1} ＝ 前 / {@code -1} ＝ 后）。 */
 	private static final IdMap<Float> ALIGN_SIDE_CLIENT = new IdMap<>();
@@ -775,12 +785,13 @@ public final class AlpineSkiControl {
 	 *
 	 * <p><b>目标 ＝ 身体轴线取近侧（双板能倒滑）</b>：身体轴线的两例是
 	 * 前 ＝ {@code BODY_YAW}（拿不到锁时用玩家 yaw 兜底）、后 ＝ {@code BODY_YAW + 180}；
-	 * 按当前速度方向算两个残差，取<b>更近的那一例</b>（{@link #alignSide}）—— 所以残差永远 ≤ 90°，
-	 * 倒着滑（速度与身体朝相差 180°）时目标是「身体后方」＝ 与速度同向，松手不会被拽正。
-	 * <b>换侧有 {@link #ALIGN_REVERSE_HYSTERESIS_DEGREES} 15° 迟滞</b>：已经存过一侧时，只有另一侧
-	 * 比当前侧近超过 15° 才翻 —— 侧滑（残差 ≈ 90°）时两侧距离几乎相等，不迟滞就会逐 tick 来回翻、
-	 * 目标在 0° / 180° 之间跳。迟滞也不会把「身体转了 180° 但还在往前滑」拽成倒滑：那时速度正对
-	 * 后方那一例（残差 ≈ 0），目标与当前速度同向，压根不需要转。
+	 * 按当前速度方向算两个残差，由 {@link #alignSide} 决定这一 tick 落在哪一侧 —— 没锁过侧时取<b>更近的那一例</b>
+	 * （残差 ≤ 90°），倒着滑（速度与身体朝相差 180°）时目标是「身体后方」＝ 与速度同向，松手不会被拽正。
+	 * <b>换侧要当前侧残差超过 {@link #ALIGN_SIDE_SWITCH_DEGREES} 120° 才翻</b>（等价于另一侧已近到 &lt; 60°）——
+	 * 侧滑（残差 ≈ 90°）时两侧距离几乎相等，没有这道阈值就会逐 tick 来回翻、目标在 0° / 180° 之间跳。
+	 * <b>副作用</b>：偏角在 90°–120° 之间时不翻侧，速度方向沿长弧往原侧回正，手感是「往回拽」而不是「直接变倒滑」。
+	 * 这道阈值也不会把「身体转了 180° 但还在往前滑」拽成倒滑：那时速度正对后方那一例（残差 ≈ 0），
+	 * 目标与当前速度同向，压根不需要转。
 	 *
 	 * <p><b>数学核心是 {@link SkiGlide#rotateHorizontalToward}</b>（与单板 {@code alignCarveHeading} 同一份）：
 	 * 残差用 {@link Mth#wrapDegrees(float)} 取最短弧（所以「已经转过身」时不会绕远路）、夹到
@@ -830,8 +841,9 @@ public final class AlpineSkiControl {
 	 *
 	 * <p>两个残差：朝前 ＝ {@code |wrapDegrees(BODY_YAW − 速度方向角)|}（0…180），朝后 ＝ 180 − 它 ——
 	 * 角度都按 {@code atan2(−x, z)} 口径（与 {@code BODY_YAW} 同一套，yaw 增大 ＝ 向右转）。
-	 * <b>没存过侧别</b> ⇒ 直接取残差小的那侧；<b>已经存过</b> ⇒ 只有另一侧比当前侧
-	 * <b>近超过 {@link #ALIGN_REVERSE_HYSTERESIS_DEGREES} 15°</b> 才翻（见该常量的 javadoc）。
+	 * <b>没存过侧别</b> ⇒ 直接取残差小的那侧（残差 ≤ 90° 取前，否则取后）；<b>已经存过</b> ⇒
+	 * 只有<b>当前侧残差绝对值超过 {@link #ALIGN_SIDE_SWITCH_DEGREES} 120°</b> 才翻
+	 * （等价于另一侧已近到 &lt; 60°；见该常量的 javadoc）。
 	 *
 	 * <p>读写的表按端分开（{@link #ALIGN_SIDE_CLIENT} / {@link #ALIGN_SIDE_SERVER}，见 {@link #table}），
 	 * 与 {@code BODY_YAW} 同生命周期、由 {@link #forgetBody} / {@link #forgetBodyAll} 一起清 —— 不另开清理点。
@@ -856,9 +868,9 @@ public final class AlpineSkiControl {
 		} else {
 			float previous = stored > 0.0F ? 1.0F : -1.0F;
 			float previousResidual = previous > 0.0F ? forwardResidual : reverseResidual;
-			float otherResidual = previous > 0.0F ? reverseResidual : forwardResidual;
-			// 迟滞：另一侧要「近超过 15°」才翻，否则维持原侧（侧滑 ≈ 90° 时两侧几乎相等，不会来回翻）
-			side = otherResidual + ALIGN_REVERSE_HYSTERESIS_DEGREES < previousResidual ? -previous : previous;
+			// 换侧：当前侧残差超过 120°（另一侧已 < 60°）才翻，否则维持原侧；
+			// 90°–120° 之间不翻，速度方向沿长弧往原侧回正（「往回拽」而不是「直接变倒滑」）
+			side = previousResidual > ALIGN_SIDE_SWITCH_DEGREES ? -previous : previous;
 		}
 		sides.put(entity.getId(), side);
 		return side;
