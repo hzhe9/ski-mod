@@ -260,7 +260,7 @@ public final class SkiGlide {
 			SnowboardControl.alignCarveHeading(player, player.getLastClientInput());
 		} else {
 			// 双板：整 tick 最后一个写速度的点 —— 转向期间速度方向由「入弯方向角 + 身体累计转角」推导，
-			// 模型转多少、速度方向就转多少（上面 alignVelocity 是 9°/tick 限幅，空中 / 按 S 不跑）。
+			// 模型转多少、速度方向就转多少（上面 alignVelocity 是 7°/tick 限幅、目标取身体轴线近侧，空中 / 按 S 不跑）。
 			AlpineSkiControl.alignTurnHeading(player);
 		}
 		if (player.level().getGameTime() % REFRESH_INTERVAL_TICKS == 0L) {
