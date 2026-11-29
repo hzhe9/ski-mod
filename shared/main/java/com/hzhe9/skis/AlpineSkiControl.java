@@ -793,6 +793,43 @@ public final class AlpineSkiControl {
 	}
 
 	/**
+	 * <b>只给临时调试日志用</b>（前缀 {@code skis-align-debug-srv}，<b>定位完随日志一起删</b>）：
+	 * 每 tick 打一行<b>服务端</b>状态，用来确认服务端那份 {@code BODY_YAW} / {@code ALIGN_SIDE} 与客户端是否分叉。
+	 *
+	 * <p><b>只读</b>：不写任何表、不推进任何状态、不改速度 —— 与 {@link #debugAlignGate} 同一口径。
+	 * <b>不过滤</b>：调用点已经排除了非双板玩家，这里每 tick 每个玩家都打一行。
+	 *
+	 * <p>字段顺序 / 位数固定（逗号分隔）：{@code id, onGround, terrainGap(2), speed(3), bodyYaw(1),
+	 * velAngle(1), residual(1), side, gate, clientAuth, ad}。其中
+	 * {@code bodyYaw} 读<b>服务端那张表</b>（{@link #bodyYaw(int, float, boolean)} 传 {@code false}）、
+	 * {@code velAngle} ＝ {@code atan2(-x, z)} 度、{@code residual} ＝ {@code wrapDegrees(bodyYaw - velAngle)}、
+	 * {@code side} ＝ {@link #lockedAlignSide(int, boolean)}（服务端那份）、
+	 * {@code gate} ＝ {@link #debugAlignGate} 那套原因码（{@code input} 为 null 按「没按 S」处理）、
+	 * {@code ad} ＝ {@link SnowboardControl#sideSign} 取整（{@code input} 为 null 时 0）。
+	 *
+	 * @param player 服务端玩家（调用点在 {@link SkiGlide} 的双板分支，已确认是双板）
+	 * @param input  这一 tick 的客户端输入，可为 {@code null}
+	 */
+	public static void debugServerAlign(ServerPlayer player, Input input) {
+		Vec3 motion = player.getDeltaMovement();
+		float bodyYaw = bodyYaw(player.getId(), player.getYRot(), false);
+		float velAngle = (float) Math.toDegrees(Math.atan2(-motion.x, motion.z));
+		float residual = Mth.wrapDegrees(bodyYaw - velAngle);
+		SkisMod.LOGGER.info("[skis-align-debug-srv] {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}",
+				player.getId(),
+				player.onGround() ? 1 : 0,
+				String.format(java.util.Locale.ROOT, "%.2f", SkiGlide.scanGround(player).terrainGap()),
+				String.format(java.util.Locale.ROOT, "%.3f", motion.horizontalDistance()),
+				String.format(java.util.Locale.ROOT, "%.1f", bodyYaw),
+				String.format(java.util.Locale.ROOT, "%.1f", velAngle),
+				String.format(java.util.Locale.ROOT, "%.1f", residual),
+				(int) lockedAlignSide(player.getId(), false),
+				debugAlignGate(player, input),
+				player.isClientAuthoritative() ? 1 : 0,
+				input == null ? 0 : (int) SnowboardControl.sideSign(input));
+	}
+
+	/**
 	 * <b>这一 tick 要不要做「贴地对齐」</b>（服务端包装，{@link SkiGlide} 的双板分支在用；判据见
 	 * {@link #canAlignOnGround}）。
 	 *

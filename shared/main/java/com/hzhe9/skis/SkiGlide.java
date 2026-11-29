@@ -266,6 +266,9 @@ public final class SkiGlide {
 			if (AlpineSkiControl.shouldAlignOnGround(player, player.getLastClientInput())) {
 				AlpineSkiControl.alignVelocity(player);
 			}
+			// 临时调试日志（前缀 [skis-align-debug-srv]）：每 tick 每实体一行，只读；定位完随日志一起删。
+			// 放在回正之后、闸门外面，所以闸门没跑的那几 tick 也会打（gate 字段给出原因码）。
+			AlpineSkiControl.debugServerAlign(player, player.getLastClientInput());
 		}
 		if (player.level().getGameTime() % REFRESH_INTERVAL_TICKS == 0L) {
 			glidePush(player);
