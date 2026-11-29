@@ -778,15 +778,21 @@ public final class SkiGlide {
 		// （以前的写法把 S 也当成「想往后走」，于是高速按 S 只会把速度方向拨反，一点没减下来。）
 		boolean braking = keys != null && keys.backward() && AlpineSkiControl.isMovingForward(player);
 		if (braking) {
-			// 刹车：动量与当前速度一起按 BRAKE_DECAY 衰减，方向**不翻**
-			momentum = Math.max(momentum, speed) * AlpineSkiControl.brakeDecay();
+			// 刹车：方向**不翻**（只按比例缩），y 分量不动
+			double braked = speed * AlpineSkiControl.brakeDecay();
 			Vec3 horizontal = new Vec3(motion.x, 0.0D, motion.z);
 			if (horizontal.lengthSqr() > 1.0E-6D) {
-				double keep = momentum / horizontal.length();
+				double keep = braked / horizontal.length();
 				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
 				player.hurtMarked = true;
 			}
-			MOMENTUM.put(id, momentum);
+			// 动量跟着速度一起掉（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
+			// 否则刹到近 0 后 isMovingForward 变假、刹车分支退出，applyMomentum 的托底又会按旧动量把速度写回来（卡在原地、松手就走）。
+			if (braked < MOMENTUM_MIN) {
+				MOMENTUM.remove(id);
+			} else {
+				MOMENTUM.put(id, braked);
+			}
 			return null;   // 刹车这一 tick 不走下面「朝视角方向重写速度」那套（否则就又拨方向了）
 		}
 		// ——— 贴地对齐不在这里：它挪到 tickPlayer 末尾（整 tick 最后一个写速度的位置），
