@@ -98,7 +98,8 @@ public class SkisClient {
 	 * {@code travel} 之前，把本机玩家的 {@code velAngle}（与日志同一口径 {@code atan2(-x, z)}）记进
 	 * {@link #START_VEL} —— 拿到的是「上一 tick 掰完之后留下、本 tick 还没被任何一种写入碰过」的方向。
 	 *
-	 * <p>只记本机玩家；不判滑行 / 板种（判据全在 {@link #debugAlign} 里）。
+	 * <p>只记本机玩家；记 {@code START_VEL} 这一份不判滑行 / 板种（判据全在 {@link #debugAlign} 里）。
+	 * 同一次调用里还要跑双板回正（判据与理由见方法体里的注释）。
 	 */
 	public static void clientTickStart(Minecraft client) {
 		LocalPlayer self = client.player;
@@ -108,6 +109,22 @@ public class SkisClient {
 		Vec3 motion = self.getDeltaMovement();
 		START_VEL.put(self.getId(),
 				(float) Math.toDegrees(Math.atan2(-motion.x, motion.z)));
+		// 双板：速度方向朝身体轴线限幅回正 —— 只对本机玩家跑（位置是**客户端权威**，本机速度才是
+		// 真正用于位移的那个；服务端那份写入要算出误差才发 SetEntityMotion，客户端撞墙
+		// 把方向裁歪时服务端没有误差、不发包，所以这里必须自己再掰一次（同一份实现）。
+		// 非本机玩家的速度由服务端同步，本机不改；顶墙那一 tick 对方自己会跳过。
+		//
+		// <b>必须排在本 tick 的 travel / sendPosition 之前</b>：这两步都在实体 tick 里
+		// （{@code LocalPlayer#tick} → {@code aiStep} → travel，位置就在同一个 tick 上报给服务端）。
+		// 若放到 {@code END_CLIENT_TICK} 才掰，本 tick 位移已经做完、位置也已经上报 —— 掰出来的那几度
+		// 既不进入位移、也报不到服务端，下一 tick 一开头就被服务端按实际位移反推的
+		// {@code ClientboundSetEntityMotionPacket} 整份盖回去，残差永远收不敛。
+		//
+		// 频率不翻倍：仍是「每端每实体每 tick 一次」—— 客户端只对本机玩家跑，服务端那条在
+		// {@code SkiGlide} 的双板分支里跑自己那一份（两端各一份，互不叠加）。
+		if (SkisMod.isSkiMotionActive(self) && !SnowboardControl.isSnowboard(self)) {
+			AlpineSkiControl.alignVelocity(self, self.input == null ? null : self.input.keyPresses);
+		}
 	}
 
 	/**
@@ -233,13 +250,6 @@ public class SkisClient {
 			}
 			// yaw 必须在 turnTowardView 之后取（也就是在 turnBody 之后 —— 回正要读本 tick 的 BODY_YAW）
 			yaw = AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true);
-			// 速度方向朝身体前方限幅回正 —— 只对本机玩家跑：位置是**客户端权威**，本机速度才是
-			// 真正用于位移的那个；服务端那份写入要算出误差才发 SetEntityMotion，客户端撞墙
-			// 把方向裁歪时服务端没有误差、不发包，所以这里必须自己再掰一次（同一份实现）。
-			// 非本机玩家的速度由服务端同步，本机不改。顶墙那一 tick 那边自己会跳过。
-			if (player == self) {
-				AlpineSkiControl.alignVelocity(player, keys);
-			}
 		}
 		// 把身体写成锁定的朝向 —— 转视角只转头，不写这一句会被原版拉着跟视角转。
 		// <b>只写本机玩家</b>：远端玩家的 yBodyRot 由服务端同步，客户端每 tick 的写入基本是白做；
