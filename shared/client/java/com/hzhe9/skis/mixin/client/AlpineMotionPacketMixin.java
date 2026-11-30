@@ -4,8 +4,6 @@ import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SnowboardControl;
 
-import java.util.Locale;
-
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
@@ -118,16 +116,5 @@ public abstract class AlpineMotionPacketMixin {
 			return;
 		}
 		self.setDeltaMovement(skis$pendingDirX * mag, vel.y, skis$pendingDirZ * mag);
-		// [skis-brake-dbg] 临时诊断（定位后整段删）：只在这一处真的改写后打一行 ——
-		// magIn ＝ 包里传下来的水平大小，magOut ＝ 写回后的客户端水平速度，
-		// dirKeep ＝ 写回后的方向与包里方向是否基本同向（点积 &gt; 0.999）。
-		Vec3 pktMotion = packet.movement();
-		double magIn = pktMotion.horizontalDistance();
-		Vec3 after = self.getDeltaMovement();
-		boolean dirKeep = magIn <= 1.0E-6
-				|| (skis$pendingDirX * pktMotion.x + skis$pendingDirZ * pktMotion.z) / magIn > 0.999;
-		SkisMod.LOGGER.info(String.format(Locale.ROOT,
-				"[skis-brake-dbg] K pkt id=%d magIn=%.4f magOut=%.4f dirKeep=%b",
-				packet.id(), magIn, after.horizontalDistance(), dirKeep));
 	}
 }

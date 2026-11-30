@@ -10,7 +10,6 @@ import com.hzhe9.skis.SnowboardControl;
 import com.hzhe9.skis.config.SkisConfig;
 import com.hzhe9.skis.SwingHooks;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import com.hzhe9.skis.platform.SkiPlatforms;
@@ -433,10 +432,6 @@ public class SkisClient {
 			forgetBrakeRamp(id);
 			AlpineSkiControl.startBrakeHold(self);
 		}
-		// [skis-brake-dbg] 临时诊断（定位后整段删）
-		SkisMod.LOGGER.info(String.format(Locale.ROOT,
-				"[skis-brake-dbg] C ramp id=%d n=%d s0=%.4f s=%.4f dir=(%.3f,%.3f) y=%.4f",
-				id, n, s0, speed, dir.x, dir.z, motion.y));
 	}
 
 	/**

@@ -2,8 +2,6 @@ package com.hzhe9.skis;
 
 import com.hzhe9.skis.util.IdMap;
 
-import java.util.Locale;
-
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.util.Mth;
@@ -824,53 +822,34 @@ public final class AlpineSkiControl {
 		IdMap<Integer> holds = table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide);
 		int id = entity.getId();
 		Vec3 motion = entity.getDeltaMovement();
-		// [skis-brake-dbg] 临时诊断（定位后整段删）：入口取一次、出口再取一次，每 tick 一行。
-		// 只读入口那一份 motion / 朝向，判据与写速度一行不改（三条 return 全走 finally）。
-		double dbgSpeedIn = motion.horizontalDistance();
-		double dbgDot = bodyAxisAlignment(entity);
-		float dbgYaw = bodyYaw(id, entity.getYRot(), clientSide);
-		boolean dbgOnGround = entity.onGround();
-		boolean dbgBraking = isBrakingInput(entity, input);
-		double dbgDrift = dbgSpeedIn > 1.0E-6D
-				? Mth.wrapDegrees(dbgYaw - (float) Math.toDegrees(Math.atan2(-motion.x, motion.z)))
-				: 0.0D;
-		try {
-			Integer hold = holds.get(id);
-			if (hold != null) {
-				// 保持段：水平锁 0、y 不动；剩余到 0 就放行（下一 tick 才允许反向起滑）
-				entity.setDeltaMovement(0.0D, motion.y, 0.0D);
-				entity.hurtMarked = true;
-				if (hold <= 1) {
-					holds.remove(id);
-				} else {
-					holds.put(id, hold - 1);
-				}
-				return;
-			}
-			if (!dbgBraking) {
-				return;   // 没按刹车键：松手维持当前速度（不补速、不托底）
-			}
-			double speed = motion.horizontalDistance();
-			double braked = Math.max(0.0D, speed - BRAKE_STEP);
-			if (braked <= BRAKE_STOP_SPEED) {
-				// 已经停下：写 0 并进入保持段（速度几乎为 0 时 isBrakingInput 自然不成立，所以这里不会反复触发）
-				entity.setDeltaMovement(0.0D, motion.y, 0.0D);
-				entity.hurtMarked = true;
-				holds.put(id, BRAKE_HOLD_TICKS);
-				return;
-			}
-			// 线性减速：只按比例缩水平分量 —— 方向不翻、y 分量不动
-			double keep = braked / speed;
-			entity.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+		Integer hold = holds.get(id);
+		if (hold != null) {
+			// 保持段：水平锁 0、y 不动；剩余到 0 就放行（下一 tick 才允许反向起滑）
+			entity.setDeltaMovement(0.0D, motion.y, 0.0D);
 			entity.hurtMarked = true;
-		} finally {
-			double dbgSpeedOut = entity.getDeltaMovement().horizontalDistance();
-			Integer dbgHold = holds.get(id);
-			SkisMod.LOGGER.info(String.format(Locale.ROOT,
-					"[skis-brake-dbg] C brake id=%d onGround=%b speedIn=%.4f speedOut=%.4f braking=%b hold=%d dot=%.3f yaw=%.1f drift=%.1f",
-					id, dbgOnGround, dbgSpeedIn, dbgSpeedOut, dbgBraking, dbgHold == null ? 0 : dbgHold,
-					dbgDot, dbgYaw, dbgDrift));
+			if (hold <= 1) {
+				holds.remove(id);
+			} else {
+				holds.put(id, hold - 1);
+			}
+			return;
 		}
+		if (!isBrakingInput(entity, input)) {
+			return;   // 没按刹车键：松手维持当前速度（不补速、不托底）
+		}
+		double speed = motion.horizontalDistance();
+		double braked = Math.max(0.0D, speed - BRAKE_STEP);
+		if (braked <= BRAKE_STOP_SPEED) {
+			// 已经停下：写 0 并进入保持段（速度几乎为 0 时 isBrakingInput 自然不成立，所以这里不会反复触发）
+			entity.setDeltaMovement(0.0D, motion.y, 0.0D);
+			entity.hurtMarked = true;
+			holds.put(id, BRAKE_HOLD_TICKS);
+			return;
+		}
+		// 线性减速：只按比例缩水平分量 —— 方向不翻、y 分量不动
+		double keep = braked / speed;
+		entity.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+		entity.hurtMarked = true;
 	}
 
 	/**
