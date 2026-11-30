@@ -127,6 +127,16 @@ public final class SkiGlide {
 	private static final IdMap<Double> MOMENTUM = new IdMap<>();
 	/** 玩家实体 id → <b>连续撞墙的 tick 数</b>（撞一下 +1、不撞清零），只有单板拿它当门槛，见 {@link #MOMENTUM_DECAY_ON_HIT}。 */
 	private static final IdMap<Integer> HIT_TICKS = new IdMap<>();
+	/**
+	 * 玩家实体 id → <b>刹车到 0 后还要保持 0 的剩余 tick 数</b>（初值 {@link AlpineSkiControl#brakeHoldTicks()}，
+	 * 8 tick ＝ 0.4 s）。「减到 0 稍微停一下」全靠这张表：期间水平速度锁 0、动量清掉，按键不造成后退；
+	 * 剩余到 0 才允许沿反方向起滑（之后按 S 同时给方向）
+	 * —— 否则刹到 0 那一 tick 之后按 S 立刻被当成「往后走」，用户的体感就是「刹不住、直接开始后退」。
+	 *
+	 * <p>{@link GlideSteering} 也读它（{@link #isHoldingBrake(int)}）：保持段里不拨方向。
+	 * 与动量等一起在 {@link #forgetPhysics} 里清。
+	 */
+	private static final IdMap<Integer> BRAKE_HOLD = new IdMap<>();
 
 	/**
 	 * 玩家实体 id → <b>进入穿板状态前</b> {@code STEP_HEIGHT} 的 base 值。
@@ -767,27 +777,49 @@ public final class SkiGlide {
 		return carving ? SnowboardControl.carveMomentumDecay() : SnowboardControl.momentumDecay();
 	}
 
-	/** 双板分支：按 S 刹车 / 落地对齐，返回本 tick 的动量衰减；刹车那一 tick 已经结算时为 {@code null}。 */
+	/**
+	 * 双板分支：刹车（按下即线性减速、到 0 短暂保持）/ 落地对齐，返回本 tick 的动量衰减；
+	 * 刹车或保持段的这一 tick 已经结算时为 {@code null}。
+	 */
 	private static Double applyMomentumSkis(ServerPlayer player, Integer id, Vec3 motion, double speed,
 			double momentum, Input keys) {
 		// ——— 双板 ———
-		// 按 S 且还在往前滑 ＝ 刹车：动量与速度一起按 BRAKE_DECAY 衰减，方向不翻。
-		// （以前的写法把 S 也当成「想往后走」，于是高速按 S 只会把速度方向拨反，一点没减下来。）
-		// 反脚按 W 与正向按 S 是同一个动作的两侧：都共用 BRAKE_DECAY 与 BRAKE_MIN_ALIGN，只是作用在相反的行进方向上。
-		boolean braking = keys != null && ((keys.backward() && AlpineSkiControl.isMovingForward(player)) || (keys.forward() && AlpineSkiControl.isMovingBackward(player)));
+		// ——— 保持段：刹到 0 之后锁 0 一小会儿（「稍微停一下」）———
+		// 期间即使还按着 S / W 也不往后走：否则刹到 0 的下一 tick 按键立刻被当成「往反方向起步」，
+		// 体感就是「一减就瞬间到 0、然后直接开始后退」。剩余 tick 归零之后才放行（那时才允许反向起滑）。
+		Integer hold = BRAKE_HOLD.get(id);
+		if (hold != null) {
+			player.setDeltaMovement(0.0D, motion.y, 0.0D);   // 水平锁 0：期间按键不产生任何水平位移
+			player.hurtMarked = true;
+			MOMENTUM.remove(id);
+			if (hold <= 1) {
+				BRAKE_HOLD.remove(id);
+			} else {
+				BRAKE_HOLD.put(id, hold - 1);
+			}
+			return null;
+		}
+		// ——— 刹车：双向共用一份判据（正向按 S / 反脚按 W），按下即接管 ———
+		// 判据是 AlpineSkiControl.isBrakingInput（点积 0.05 口径）：只要速度还沿这一侧走就刹，
+		// 没有旧写法「点积不到 0.3 就完全不减速」的空档 —— 那是用户实测的「按住 S 前一段不减速」。
+		boolean braking = AlpineSkiControl.isBrakingInput(player, keys);
 		if (braking) {
-			// 刹车：方向**不翻**（只按比例缩），y 分量不动
-			double braked = speed * AlpineSkiControl.brakeDecay();
-			Vec3 horizontal = new Vec3(motion.x, 0.0D, motion.z);
-			if (horizontal.lengthSqr() > 1.0E-6D) {
-				double keep = braked / horizontal.length();
+			// 线性减速：每 tick 固定减掉 brakeStep（格/tick），方向**不翻**（只按比例缩），y 分量不动。
+			// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
+			double braked = Math.max(0.0D, speed - AlpineSkiControl.brakeStep());
+			if (speed > 1.0E-6D) {
+				double keep = braked / speed;
 				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
 				player.hurtMarked = true;
 			}
-			// 动量跟着速度一起掉（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
-			// 否则刹到近 0 后 isMovingForward 变假、刹车分支退出，applyMomentum 的托底又会按旧动量把速度写回来（卡在原地、松手就走）。
-			if (braked < MOMENTUM_MIN) {
+			// 动量跟着刹车后的速度走（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
+			// 否则刹到近 0 后动量托底又会按旧动量把速度写回来（卡在原地、松手就走）。
+			if (braked <= MOMENTUM_MIN) {
+				// 归零（含 braked 已小于 MOMENTUM_MIN 的截断）：水平速度直接写 0，并进入保持段锁 0 一小会
+				player.setDeltaMovement(0.0D, motion.y, 0.0D);
+				player.hurtMarked = true;
 				MOMENTUM.remove(id);
+				BRAKE_HOLD.put(id, AlpineSkiControl.brakeHoldTicks());
 			} else {
 				MOMENTUM.put(id, braked);
 			}
@@ -795,7 +827,7 @@ public final class SkiGlide {
 		}
 		// ——— 贴地对齐不在这里：它挪到 tickPlayer 末尾（整 tick 最后一个写速度的位置），
 		// 这样下面 momentum 托底 / steer 写的方向不会把刚掰过去的角度又覆盖掉。
-		// 没按 S（或已停下 / 在倒滑）时才走常规托底：动量原样托住速度。
+		// 没按反向键（或已停下 / 在倒滑的另一侧）时才走常规托底：动量原样托住速度。
 		return AlpineSkiControl.momentumDecay();
 	}
 
@@ -1062,6 +1094,17 @@ public final class SkiGlide {
 	}
 
 	/**
+	 * <b>这个玩家是不是还在「刹到 0 后的保持段」里</b>（{@link #BRAKE_HOLD} 还有剩余 tick）。
+	 *
+	 * <p>{@link GlideSteering#desiredDirection} 用它：保持段里<b>不拨方向</b>（水平速度被锁 0，
+	 * 拨了也没用，反而会在保持段结束那一 tick 把速度直接甩到反方向）。刹车本身由
+	 * {@link AlpineSkiControl#isBrakingInput} 判，两者取并集就是「这一 tick 不要 steer」。
+	 */
+	public static boolean isHoldingBrake(int id) {
+		return BRAKE_HOLD.get(id) != null;
+	}
+
+	/**
 	 * <b>「这一 tick 顶着墙」的唯一判据</b>：两块板所有「顶墙那一 tick 别干活」的判断都走这里，
 	 * 不要再各自读 {@code entity.horizontalCollision}。
 	 *
@@ -1134,6 +1177,8 @@ public final class SkiGlide {
 		DESCEND_ACCUM.remove(id);
 		MOMENTUM.remove(id);
 		HIT_TICKS.remove(id);
+		// 刹车后的保持段也算物理增量：脱板 / 断线之后不能再锁着「停一下」
+		BRAKE_HOLD.remove(id);
 		// 落地调整（奖励 / 惩罚账本）也要一起丢：脱板 / 断线之后不能再拿着上一段的速度
 		LANDING_ADJUST.remove(id);
 		LANDING_ADJUST_STEP.remove(id);
