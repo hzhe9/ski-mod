@@ -135,6 +135,12 @@ public final class SkiGlide {
 	 *
 	 * <p>{@link GlideSteering} 也读它（{@link #isHoldingBrake(int)}）：保持段里不拨方向。
 	 * 与动量等一起在 {@link #forgetPhysics} 里清。
+	 *
+	 * <p><b>客户端另有一张同语义的表</b>（{@code AlpineSkiControl.BRAKE_HOLD_CLIENT}）：
+	 * 26.2 玩家位置是客户端权威，这条刹车必须<b>两端各跑一遍</b>才压得住本机速度 ——
+	 * 客户端那一份见 {@code AlpineSkiControl#applyBrake}，由 {@code LocalPlayerJumpMixin} 的
+	 * {@code aiStep} HEAD 调用。两张表数值同源（{@code AlpineSkiControl.brakeStep() / brakeHoldTicks() /
+	 * brakeStopSpeed()}），互不读取，不会「同一份剩余被减两次」。
 	 */
 	private static final IdMap<Integer> BRAKE_HOLD = new IdMap<>();
 
@@ -806,6 +812,9 @@ public final class SkiGlide {
 		if (braking) {
 			// 线性减速：每 tick 固定减掉 brakeStep（格/tick），方向**不翻**（只按比例缩），y 分量不动。
 			// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
+			// <b>客户端另有一份同数值的刹车</b>（{@code AlpineSkiControl#applyBrake}，本机玩家、
+			// {@code LocalPlayer#aiStep} HEAD）：26.2 是客户端权威，这一份是给其他玩家看 + 管动量账本的，
+			// 光靠它压不住本机速度。两边数值一律取 AlpineSkiControl 的 getter，不许在这里写字面量。
 			double braked = Math.max(0.0D, speed - AlpineSkiControl.brakeStep());
 			if (speed > 1.0E-6D) {
 				double keep = braked / speed;
@@ -814,8 +823,9 @@ public final class SkiGlide {
 			}
 			// 动量跟着刹车后的速度走（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
 			// 否则刹到近 0 后动量托底又会按旧动量把速度写回来（卡在原地、松手就走）。
-			if (braked <= MOMENTUM_MIN) {
-				// 归零（含 braked 已小于 MOMENTUM_MIN 的截断）：水平速度直接写 0，并进入保持段锁 0 一小会
+			// 于是松手时 momentum ≈ 当前 speed，下面「speed < momentum 才托底」那条不会把速度抬高。
+			if (braked <= AlpineSkiControl.brakeStopSpeed()) {
+				// 归零（含 braked 已小于停下门槛的截断）：水平速度直接写 0，并进入保持段锁 0 一小会
 				player.setDeltaMovement(0.0D, motion.y, 0.0D);
 				player.hurtMarked = true;
 				MOMENTUM.remove(id);
