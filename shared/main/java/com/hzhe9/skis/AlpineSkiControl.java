@@ -312,16 +312,20 @@ public final class AlpineSkiControl {
 	private static final double MOMENTUM_DECAY = 0.998D;
 
 	/**
-	 * <b>双板刹车：每 tick 线性减掉的水平速度</b>（格/tick，<b>0.03</b>）。
+	 * <b>双板刹车：每 tick 线性减掉的水平速度</b>（格/tick，<b>0.01</b>）。
 	 *
-	 * <p>满速 {@link #maxSpeed()}（0.85）时 {@code 0.85 / 0.03 ≈ 28} tick（≈ 1.4 s）线性降到 0 ——
+	 * <p>满速 {@link #maxSpeed()}（0.85）时 {@code 0.85 / 0.01 = 85} tick（≈ 4.2 s）线性降到 0 ——
 	 * 按下就<b>立即、均匀</b>地减，不卡顿也不突然。旧写法是指数衰减 {@code speed × 0.92}：
 	 * 判据（点积 0.3）没进闸时完全不刹、一进闸又每 tick 乘 0.92，低速度时一两 tick 就归零（用户实测的「一减就瞬间到 0」）。
+	 *
+	 * <p><b>0.03 → 0.01 ＝ 减速时长 ×3</b>（用户实测「减速太快」要求时间延长到 3 倍）：
+	 * 原来满速 0.85 / 0.03 ≈ 28 tick（≈ 1.4 s）就停住，现在 85 tick（≈ 4.2 s），其余常量
+	 * （{@link #BRAKE_ALIGN_MIN} / {@link #BRAKE_HOLD_TICKS} / {@link #BRAKE_STOP_SPEED}）不动。
 	 *
 	 * <p><b>想更慢改小、想更利落改大，只改这一个数</b>（<b>只服务双板</b>，单板的摩擦看
 	 * {@link SnowboardControl}；两个方向共用：正向按 S 与反脚按 W 是同一个动作的两侧）。
 	 */
-	private static final double BRAKE_STEP = 0.03D;
+	private static final double BRAKE_STEP = 0.01D;
 
 	/**
 	 * <b>双板刹车接管的最小同向度</b>：速度单位向量与<b>身体轴线</b>同侧的点积阈值（<b>0.05</b>）——
