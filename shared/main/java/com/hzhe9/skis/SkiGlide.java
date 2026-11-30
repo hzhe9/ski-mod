@@ -2,6 +2,8 @@ package com.hzhe9.skis;
 
 import com.hzhe9.skis.util.IdMap;
 
+import java.util.Locale;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
@@ -746,6 +748,11 @@ public final class SkiGlide {
 		if (direction == null) {
 			return;
 		}
+		// [skis-brake-dbg] 临时诊断（定位后整段删）：托底真正写速度的这一处 —— 谁把速度抬回去就看它。
+		if (!board && skisDebugLocal(player)) {
+			SkisMod.LOGGER.info(String.format(Locale.ROOT,
+					"[skis-brake-dbg] S PUSH id=%d speed=%.4f momentum=%.4f", id, speed, momentum));
+		}
 		player.setDeltaMovement(direction.x * momentum, motion.y, direction.z * momentum);
 		player.hurtMarked = true;
 	}
@@ -789,56 +796,84 @@ public final class SkiGlide {
 	 */
 	private static Double applyMomentumSkis(ServerPlayer player, Integer id, Vec3 motion, double speed,
 			double momentum, Input keys) {
-		// ——— 双板 ———
-		// ——— 保持段：刹到 0 之后锁 0 一小会儿（「稍微停一下」）———
-		// 期间即使还按着 S / W 也不往后走：否则刹到 0 的下一 tick 按键立刻被当成「往反方向起步」，
-		// 体感就是「一减就瞬间到 0、然后直接开始后退」。剩余 tick 归零之后才放行（那时才允许反向起滑）。
-		Integer hold = BRAKE_HOLD.get(id);
-		if (hold != null) {
-			player.setDeltaMovement(0.0D, motion.y, 0.0D);   // 水平锁 0：期间按键不产生任何水平位移
-			player.hurtMarked = true;
-			MOMENTUM.remove(id);
-			if (hold <= 1) {
-				BRAKE_HOLD.remove(id);
-			} else {
-				BRAKE_HOLD.put(id, hold - 1);
-			}
-			return null;
-		}
-		// ——— 刹车：双向共用一份判据（正向按 S / 反脚按 W），按下即接管 ———
-		// 判据是 AlpineSkiControl.isBrakingInput（点积 0.05 口径）：只要速度还沿这一侧走就刹，
-		// 没有旧写法「点积不到 0.3 就完全不减速」的空档 —— 那是用户实测的「按住 S 前一段不减速」。
-		boolean braking = AlpineSkiControl.isBrakingInput(player, keys);
-		if (braking) {
-			// 线性减速：每 tick 固定减掉 brakeStep（格/tick），方向**不翻**（只按比例缩），y 分量不动。
-			// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
-			// <b>客户端另有一份同数值的刹车</b>（{@code AlpineSkiControl#applyBrake}，本机玩家、
-			// {@code LocalPlayer#aiStep} HEAD）：26.2 是客户端权威，这一份是给其他玩家看 + 管动量账本的，
-			// 光靠它压不住本机速度。两边数值一律取 AlpineSkiControl 的 getter，不许在这里写字面量。
-			double braked = Math.max(0.0D, speed - AlpineSkiControl.brakeStep());
-			if (speed > 1.0E-6D) {
-				double keep = braked / speed;
-				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
-				player.hurtMarked = true;
-			}
-			// 动量跟着刹车后的速度走（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
-			// 否则刹到近 0 后动量托底又会按旧动量把速度写回来（卡在原地、松手就走）。
-			// 于是松手时 momentum ≈ 当前 speed，下面「speed < momentum 才托底」那条不会把速度抬高。
-			if (braked <= AlpineSkiControl.brakeStopSpeed()) {
-				// 归零（含 braked 已小于停下门槛的截断）：水平速度直接写 0，并进入保持段锁 0 一小会
-				player.setDeltaMovement(0.0D, motion.y, 0.0D);
+		// [skis-brake-dbg] 临时诊断（定位后整段删）：入口 / 出口各取一次，每 tick 一行，只打单机本机双板。
+		// 只读，不参与任何判据；所有 return 都走 finally。
+		boolean dbg = skisDebugLocal(player);
+		double dbgSpeedIn = speed;
+		double dbgMomentumIn = MOMENTUM.getOrDefault(id, 0.0D);
+		boolean dbgBraking = AlpineSkiControl.isBrakingInput(player, keys);
+		try {
+			// ——— 双板 ———
+			// ——— 保持段：刹到 0 之后锁 0 一小会儿（「稍微停一下」）———
+			// 期间即使还按着 S / W 也不往后走：否则刹到 0 的下一 tick 按键立刻被当成「往反方向起步」，
+			// 体感就是「一减就瞬间到 0、然后直接开始后退」。剩余 tick 归零之后才放行（那时才允许反向起滑）。
+			Integer hold = BRAKE_HOLD.get(id);
+			if (hold != null) {
+				player.setDeltaMovement(0.0D, motion.y, 0.0D);   // 水平锁 0：期间按键不产生任何水平位移
 				player.hurtMarked = true;
 				MOMENTUM.remove(id);
-				BRAKE_HOLD.put(id, AlpineSkiControl.brakeHoldTicks());
-			} else {
-				MOMENTUM.put(id, braked);
+				if (hold <= 1) {
+					BRAKE_HOLD.remove(id);
+				} else {
+					BRAKE_HOLD.put(id, hold - 1);
+				}
+				return null;
 			}
-			return null;   // 刹车这一 tick 不走下面「朝视角方向重写速度」那套（否则就又拨方向了）
+			// ——— 刹车：双向共用一份判据（正向按 S / 反脚按 W），按下即接管 ———
+			// 判据是 AlpineSkiControl.isBrakingInput（点积 0.05 口径）：只要速度还沿这一侧走就刹，
+			// 没有旧写法「点积不到 0.3 就完全不减速」的空档 —— 那是用户实测的「按住 S 前一段不减速」。
+			boolean braking = AlpineSkiControl.isBrakingInput(player, keys);
+			if (braking) {
+				// 线性减速：每 tick 固定减掉 brakeStep（格/tick），方向**不翻**（只按比例缩），y 分量不动。
+				// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
+				// <b>客户端另有一份同数值的刹车</b>（{@code AlpineSkiControl#applyBrake}，本机玩家、
+				// {@code LocalPlayer#aiStep} HEAD）：26.2 是客户端权威，这一份是给其他玩家看 + 管动量账本的，
+				// 光靠它压不住本机速度。两边数值一律取 AlpineSkiControl 的 getter，不许在这里写字面量。
+				double braked = Math.max(0.0D, speed - AlpineSkiControl.brakeStep());
+				if (speed > 1.0E-6D) {
+					double keep = braked / speed;
+					player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+					player.hurtMarked = true;
+				}
+				// 动量跟着刹车后的速度走（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
+				// 否则刹到近 0 后动量托底又会按旧动量把速度写回来（卡在原地、松手就走）。
+				// 于是松手时 momentum ≈ 当前 speed，下面「speed < momentum 才托底」那条不会把速度抬高。
+				if (braked <= AlpineSkiControl.brakeStopSpeed()) {
+					// 归零（含 braked 已小于停下门槛的截断）：水平速度直接写 0，并进入保持段锁 0 一小会
+					player.setDeltaMovement(0.0D, motion.y, 0.0D);
+					player.hurtMarked = true;
+					MOMENTUM.remove(id);
+					BRAKE_HOLD.put(id, AlpineSkiControl.brakeHoldTicks());
+				} else {
+					MOMENTUM.put(id, braked);
+				}
+				return null;   // 刹车这一 tick 不走下面「朝视角方向重写速度」那套（否则就又拨方向了）
+			}
+			// ——— 贴地对齐不在这里：它挪到 tickPlayer 末尾（整 tick 最后一个写速度的位置），
+			// 这样下面 momentum 托底 / steer 写的方向不会把刚掰过去的角度又覆盖掉。
+			// 没按反向键（或已停下 / 在倒滑的另一侧）时才走常规托底：动量原样托住速度。
+			return AlpineSkiControl.momentumDecay();
+		} finally {
+			if (dbg) {
+				SkisMod.LOGGER.info(String.format(Locale.ROOT,
+						"[skis-brake-dbg] S brake id=%d speedIn=%.4f speedOut=%.4f momentumIn=%.4f momentumOut=%.4f braking=%b holding=%b keys=%s auth=%b",
+						id, dbgSpeedIn, player.getDeltaMovement().horizontalDistance(),
+						dbgMomentumIn, MOMENTUM.getOrDefault(id, 0.0D), dbgBraking,
+						BRAKE_HOLD.get(id) != null,
+						keys == null ? "null" : ("backward=" + keys.backward() + ",forward=" + keys.forward()),
+						player.isClientAuthoritative()));
+			}
 		}
-		// ——— 贴地对齐不在这里：它挪到 tickPlayer 末尾（整 tick 最后一个写速度的位置），
-		// 这样下面 momentum 托底 / steer 写的方向不会把刚掰过去的角度又覆盖掉。
-		// 没按反向键（或已停下 / 在倒滑的另一侧）时才走常规托底：动量原样托住速度。
-		return AlpineSkiControl.momentumDecay();
+	}
+
+	/**
+	 * <b>[skis-brake-dbg] 临时诊断</b>（定位后删）：这一份日志只打「本机、双板」——
+	 * 单机（{@link MinecraftServer#isSingleplayer()}）里的玩家就是本机玩家；专用服务器上不打。
+	 * 只读，不参与任何物理判据。
+	 */
+	private static boolean skisDebugLocal(ServerPlayer player) {
+		MinecraftServer server = player.level().getServer();
+		return !SnowboardControl.isSnowboard(player) && server != null && server.isSingleplayer();
 	}
 
 	/**
