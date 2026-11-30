@@ -321,24 +321,69 @@ public final class AlpineSkiControl {
 	private static final double MOMENTUM_DECAY = 0.998D;
 
 	/**
-	 * <b>双板刹车</b>：按住 S（且还在往前滑）、或<b>反脚时按住 W（且还在往后滑）</b>时，
-	 * 动量与速度每 tick 保留的比例。
+	 * <b>双板刹车：每 tick 线性减掉的水平速度</b>（格/tick，<b>0.01</b>）。
 	 *
-	 * <p>0.92 → 1 秒（20 tick）剩 {@code 0.92^20 ≈ 19%}，约 1 秒内从满速刹到走。
-	 * 想更利落改 0.90、想更轻改 0.96。<b>只服务双板</b>，单板的摩擦看 {@link SnowboardControl}。
-	 * 两个方向共用这一个数：正向按 S 与反脚按 W 是同一个动作的两侧，刹得一样狠。
+	 * <p>满速 {@link #MAX_SPEED}（0.85）时 {@code 0.85 / 0.01 = 85} tick（≈ 4.2 s）线性降到 0 ——
+	 * 按下就<b>立即、均匀</b>地减，不卡顿也不突然。旧写法是指数衰减 {@code speed × 0.92}：
+	 * 判据（点积 0.3）没进闸时完全不刹、一进闸又每 tick 乘 0.92，低速度时一两 tick 就归零
+	 * （用户实测的「一减就瞬间到 0」）。
+	 *
+	 * <p><b>0.03 → 0.01 ＝ 减速时长 ×3</b>（用户实测「减速太快」要求时间延长到 3 倍）：
+	 * 原来满速 0.85 / 0.03 ≈ 28 tick（≈ 1.4 s）就停住，现在 85 tick（≈ 4.2 s），其余常量
+	 * （{@link #BRAKE_ALIGN_MIN} / {@link #BRAKE_HOLD_TICKS} / {@link #BRAKE_STOP_SPEED}）不动。
+	 *
+	 * <p><b>想更慢改小、想更利落改大，只改这一个数</b>（<b>只服务双板</b>，单板的摩擦看
+	 * {@link SnowboardControl}；两个方向共用：正向按 S 与反脚按 W 是同一个动作的两侧）。
 	 */
-	private static final double BRAKE_DECAY = 0.92D;
+	private static final double BRAKE_STEP = 0.01D;
 
 	/**
-	 * <b>双板刹车</b>的判定阈值：速度方向与<b>身体轴线</b>（水平）的点积超过它（正向）／
+	 * <b>双板刹车接管的最小同向度</b>：速度单位向量与<b>身体轴线</b>同侧的点积阈值（<b>0.05</b>）——
+	 * 正向按 S 看 {@code > +0.05}、反脚按 W 看 {@code < −0.05}，见 {@link #isBrakingInput(Entity, SkiKeys)}。
+	 *
+	 * <p>比 {@link #BRAKE_MIN_ALIGN} 0.3 小得多，目的就是<b>一按就刹</b>：0.3 的口径要等速度
+	 * 与身体轴线夹角进到 72° 以内才成立，按下后的前一段（速度还横着 / 斜着走）完全不减速 ——
+	 * 那正是用户实测的「按住 S 前一段完全不减速」。{@link #BRAKE_MIN_ALIGN} 仍只用于
+	 * 「按键是刹车还是真的要往后走」的方向判定（{@link GlideSteering}），<b>不要</b>拿它当刹车接管阈值。
+	 */
+	private static final double BRAKE_ALIGN_MIN = 0.05D;
+
+	/**
+	 * <b>双板刹到 0 后保持 0 的 tick 数</b>（<b>8</b> tick ＝ 0.4 s）：
+	 * 速度归零后这段时间水平速度锁 0、动量清掉，期间即使还按着反向键也不往后走（「减到 0 稍微停一下」），
+	 * 过了才允许沿反方向起滑。
+	 *
+	 * <p><b>客户端 / 服务端各一张保持表</b>（{@link #BRAKE_HOLD_CLIENT} / {@link #BRAKE_HOLD_SERVER}）：
+	 * 两端各跑一遍 {@link #applyBrake}，各走各的保持段；服务端那份另由 {@code SkiGlide} 的
+	 * {@code applyMomentumSkis} 读同一套语义（{@link #isBrakeHolding}）。
+	 */
+	private static final int BRAKE_HOLD_TICKS = 8;
+
+	/**
+	 * <b>双板刹车「已经停下」的门槛</b>（格/tick，<b>0.02</b>）：线性减到 ≤ 它就当已停 ——
+	 * 水平速度直接写 0（不然会留 0.01 这种几乎不动却还在漂的量），并进入
+	 * {@link #BRAKE_HOLD_TICKS} 的保持段。与动量下限 {@code SkiGlide.MOMENTUM_MIN} 同值，
+	 * 但<b>用途不同、各留一个名字</b>：那个是「动量小到不值得记」，这里是「速度已经可以当 0」。
+	 */
+	private static final double BRAKE_STOP_SPEED = 0.02D;
+
+	/** <b>客户端</b>那张表：实体 id → 刹车到 0 后还要保持 0 的剩余 tick 数（两端各一张，理由见 {@link #table}）。 */
+	private static final IdMap<Integer> BRAKE_HOLD_CLIENT = new IdMap<>();
+	/** <b>服务端</b>那张表：同一份语义（见 {@link #table}）。 */
+	private static final IdMap<Integer> BRAKE_HOLD_SERVER = new IdMap<>();
+
+	/**
+	 * <b>双板刹车的方向</b>判定阈值：速度方向与<b>身体轴线</b>（水平）的点积超过它（正向）／
 	 * 低于它的相反数（反脚），就算「还在沿这一侧滑」。
 	 *
-	 * <p>也就是与<b>身体前方</b>夹角小于约 72° ⇒ 按 S 是<b>刹车</b>（只减速、不拨方向）；
+	 * <p>也就是与<b>身体前方</b>夹角小于约 72° ⇒ 按 S 是<b>刹车 / 倒滑</b>（只减速、不拨方向）；
 	 * 与<b>身体后方</b>夹角同样小于约 72°（点积 &lt; −{@link #BRAKE_MIN_ALIGN}，见
-	 * {@link #isMovingBackward(Entity)}）⇒ <b>按 W 也是刹车</b>，与正向完全对称。
-	 * 中间 {@code [−0.3, +0.3]}（与身体轴线夹角 &gt; 72°，横着滑）两边都不算刹车 —— 那时按 S 是真的
+	 * {@link #isMovingBackward(Entity)}）⇒ <b>按 W 也是刹车 / 倒滑</b>，与正向完全对称。
+	 * 中间 {@code [−0.3, +0.3]}（与身体轴线夹角 &gt; 72°，横着滑）两边都不算 —— 那时按 S 是真的
 	 * 「往后走」、按 W 是真的「往前滑」。
+	 *
+	 * <p><b>只用于方向判定</b>（{@link GlideSteering} 决定按键是刹车还是真的往反方向走），
+	 * <b>不是</b>刹车接管阈值 —— 接管看 {@link #BRAKE_ALIGN_MIN} 0.05（一按就刹）。
 	 */
 	private static final double BRAKE_MIN_ALIGN = 0.3D;
 
@@ -528,6 +573,8 @@ public final class AlpineSkiControl {
 		table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).remove(entityId);
 		// 本 tick 身体转角（回正步长用）一起清：脱板 / 换板之后不能拿着上一段滑行的转角当这一 tick 的
 		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).remove(entityId);
+		// 刹到 0 的保持段：脱板 / 换板之后不能再锁着「停一下」（与 SkiGlide#forgetPhysics 同一条口径）
+		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).remove(entityId);
 		// 侧倾系数与「上一 tick 的 body yaw」（都是客户端单份，见 TURN_LEAN / TURN_LEAN_LAST_YAW）：
 		// 脱板 / 换板 / 换飞行立刻回站姿，同时把 yaw 基准丢掉 —— 再穿板时 yaw 会被重锁成别的值，
 		// 留着旧基准会在重锁那一 tick 算出一个大跳变、躯干凭空抽一下
@@ -551,6 +598,7 @@ public final class AlpineSkiControl {
 		table(BODY_YAW_CLIENT, BODY_YAW_SERVER, clientSide).clear();
 		table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).clear();
 		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).clear();
+		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).clear();
 		TURN_LEAN.clear();
 		TURN_LEAN_LAST_YAW.clear();
 	}
@@ -721,9 +769,27 @@ public final class AlpineSkiControl {
 		return AIR_GRAVITY_MULTIPLIER;
 	}
 
-	/** 双板：按 S 刹车时每 tick 保留的比例（见 {@link #BRAKE_DECAY}）。 */
-	public static double brakeDecay() {
-		return BRAKE_DECAY;
+	/**
+	 * 双板：刹车时<b>每 tick 线性减掉的水平速度</b>（格/tick，见 {@link #BRAKE_STEP}）。
+	 * 「按下即刹、缓慢均匀」的那一个数 —— 想更慢改小、更利落改大，只改 {@link #BRAKE_STEP}。
+	 */
+	public static double brakeStep() {
+		return BRAKE_STEP;
+	}
+
+	/** 双板：<b>刹车接管的最小同向度</b>（与身体轴线的点积阈值，见 {@link #BRAKE_ALIGN_MIN}）。 */
+	public static double brakeAlignMin() {
+		return BRAKE_ALIGN_MIN;
+	}
+
+	/** 双板：<b>刹到 0 后保持 0 的 tick 数</b>（见 {@link #BRAKE_HOLD_TICKS}）。 */
+	public static int brakeHoldTicks() {
+		return BRAKE_HOLD_TICKS;
+	}
+
+	/** 双板：<b>刹车「已经停下」的门槛</b>（格/tick，见 {@link #BRAKE_STOP_SPEED}）。 */
+	public static double brakeStopSpeed() {
+		return BRAKE_STOP_SPEED;
 	}
 
 	/**
@@ -780,6 +846,135 @@ public final class AlpineSkiControl {
 		return horizontal.normalize().dot(front);
 	}
 
+	// ---------------------------------------------------------------- 刹车（双板专用）
+
+	/**
+	 * <b>这一 tick 是不是「刹车按键」</b>（双板，<b>两个方向共用这一份判据</b>）：
+	 * 按 S 且速度还在身体<b>前方</b>一侧（点积 &gt; {@link #BRAKE_ALIGN_MIN}），
+	 * 或按 W 且速度还在身体<b>后方</b>一侧（点积 &lt; −{@link #BRAKE_ALIGN_MIN}）。
+	 *
+	 * <p>阈值用 {@link #BRAKE_ALIGN_MIN}（0.05）而<b>不是</b> {@link #BRAKE_MIN_ALIGN}（0.3）：
+	 * 0.05 几乎「只要还沿这一侧走就接管」，所以<b>一按就开始减速</b>，没有「点积不到 0.3 就完全不刹」的空档。
+	 * 0.3 那份仍只服务方向判定（{@link GlideSteering}：按键到底是刹车还是真的往后走），
+	 * {@link #canAlignOnGround} 也改用本方法，与刹车保持同一口径。
+	 *
+	 * <p>速度几乎为 0 时 {@link #bodyAxisAlignment(Entity)} 返回 0，两个判据都不成立 ——
+	 * 那时按键是「起步 / 换方向」，不是刹车；刚刹到 0 的那一小段由保持段（{@link #isBrakeHolding}）接管。
+	 *
+	 * <p>1.20.1 的按键快照是 {@link SkiKeys}（客户端来自 {@code LocalPlayer.input}，服务端来自
+	 * {@link PlayerInput#get}），与 26.2 的 {@code Input} record 同一份语义。
+	 */
+	public static boolean isBrakingInput(Entity entity, SkiKeys input) {
+		if (input == null) {
+			return false;
+		}
+		double along = bodyAxisAlignment(entity);
+		return (input.backward() && along > BRAKE_ALIGN_MIN)
+				|| (input.forward() && along < -BRAKE_ALIGN_MIN);
+	}
+
+	/**
+	 * <b>双板刹车（两端通用）</b>：按下即线性减速、掉多少留多少、松手维持当前速度。
+	 *
+	 * <p><b>为什么两端各跑一遍</b>（与 {@link #alignVelocity} 同一条理由）：1.20.1 的玩家位置是
+	 * <b>客户端权威</b>，真正决定位移的是客户端自己的速度；服务端那份写入要靠 {@code hurtMarked} →
+	 * {@code ClientboundSetEntityMotionPacket} 才传得下去。只跑服务端时，客户端自己的速度没被持续压低，
+	 * 服务端的动量托底又把速度抬回去 —— 体感就是「只削掉一半速度、维持着往前滑，某一瞬间突然停甚至后退」。
+	 * 所以这条规则<b>两端各跑一次</b>，各写各端那张保持表（{@link #BRAKE_HOLD_CLIENT} / {@link #BRAKE_HOLD_SERVER}）。
+	 *
+	 * <p><b>三种情形</b>（<b>只服务双板</b>，单板直接返回）：
+	 * <ol>
+	 *   <li><b>保持段还没走完</b>：水平速度写 0（{@code y} 不动）、剩余 −1、返回 ——
+	 *       刹到停了之后锁 0 {@link #BRAKE_HOLD_TICKS} tick，期间按键不产生任何水平位移；</li>
+	 *   <li><b>这一 tick 是刹车按键</b>（{@link #isBrakingInput}，双向共用 0.05 口径）：
+	 *       水平速度按 {@code braked = max(0, speed − BRAKE_STEP)} 等比缩（<b>方向不翻、y 不动</b>）；
+	 *       {@code braked <= BRAKE_STOP_SPEED} 时水平写 0 并发 {@link #BRAKE_HOLD_TICKS} 的保持段；</li>
+	 *   <li><b>都不是</b>：什么都不做 —— 松手就<b>维持当前速度</b>，这里<b>不发任何补速 / 托底</b>
+	 *       （动量托底在 {@code SkiGlide.applyMomentum}，那一份已经把动量对齐到刹后的速度）。</li>
+	 * </ol>
+	 *
+	 * <p><b>调用位置</b>：客户端在 {@code LocalPlayerJumpMixin} 的 {@code aiStep} HEAD（本机玩家）——
+	 * 必须在 {@link #alignVelocity} 之前、且在 {@code travel} 之前；服务端在
+	 * {@code SkiGlide.applyMomentumSkis}（同一套数值，另管动量账本）。
+	 * 客户端 <b>travel 之后</b>还有一份线性斜坡接管（{@code SkisClient#tickBrakeAfterTravel}）：
+	 * 原版 travel 会按输入推一把、再被地面摩擦吃掉大半，HEAD 写下去的值撑不住一整 tick。
+	 *
+	 * @param entity 穿板的玩家（两端都行，按 {@code level().isClientSide()} 选表）
+	 * @param input  这一 tick 的按键；{@code null} 当作没按
+	 */
+	public static void applyBrake(Entity entity, SkiKeys input) {
+		if (SnowboardControl.isSnowboard(entity)) {
+			return;   // 只服务双板：单板的减速在 SnowboardControl / SkiGlide 的单板分支
+		}
+		boolean clientSide = entity.level().isClientSide();
+		IdMap<Integer> holds = table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide);
+		int id = entity.getId();
+		Vec3 motion = entity.getDeltaMovement();
+		Integer hold = holds.get(id);
+		if (hold != null) {
+			// 保持段：水平锁 0、y 不动；剩余到 0 就放行（下一 tick 才允许反向起滑）
+			entity.setDeltaMovement(0.0D, motion.y, 0.0D);
+			entity.hurtMarked = true;
+			if (hold <= 1) {
+				holds.remove(id);
+			} else {
+				holds.put(id, hold - 1);
+			}
+			return;
+		}
+		if (!isBrakingInput(entity, input)) {
+			return;   // 没按刹车键：松手维持当前速度（不补速、不托底）
+		}
+		double speed = motion.horizontalDistance();
+		double braked = Math.max(0.0D, speed - BRAKE_STEP);
+		if (braked <= BRAKE_STOP_SPEED) {
+			// 已经停下：写 0 并进入保持段（速度几乎为 0 时 isBrakingInput 自然不成立，所以这里不会反复触发）
+			entity.setDeltaMovement(0.0D, motion.y, 0.0D);
+			entity.hurtMarked = true;
+			holds.put(id, BRAKE_HOLD_TICKS);
+			return;
+		}
+		// 线性减速：只按比例缩水平分量 —— 方向不翻、y 分量不动
+		double keep = braked / speed;
+		entity.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+		entity.hurtMarked = true;
+	}
+
+	/**
+	 * <b>进入「刹到 0 后的保持段」</b>（只服务双板）：本端那张保持表写
+	 * {@link #BRAKE_HOLD_TICKS}，水平速度立即写 0（{@code y} 不动）。
+	 *
+	 * <p>为什么要有这个入口：客户端的刹车现在分两段 —— {@code aiStep} HEAD 的
+	 * {@link #applyBrake}（保持段 / 什么都不做）与 {@code aiStep} RETURN 的斜坡接管
+	 * （{@code SkisClient#tickBrakeAfterTravel}，按 {@code S₀ − BRAKE_STEP × n} 直接写速度）。
+	 * 斜坡走到 0 时必须能把「保持 0」交回 {@link #applyBrake} 的现有机制（下一 tick HEAD 就会看到
+	 * 表里的剩余 tick 数并继续锁 0）。
+	 *
+	 * @param entity 穿板的玩家（按 {@code level().isClientSide()} 选本端那张表）
+	 */
+	public static void startBrakeHold(Entity entity) {
+		if (SnowboardControl.isSnowboard(entity)) {
+			return;   // 只服务双板
+		}
+		boolean clientSide = entity.level().isClientSide();
+		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).put(entity.getId(), BRAKE_HOLD_TICKS);
+		Vec3 motion = entity.getDeltaMovement();
+		entity.setDeltaMovement(0.0D, motion.y, 0.0D);
+		entity.hurtMarked = true;
+	}
+
+	/**
+	 * <b>这个实体在本端是不是还在「刹到 0 后的保持段」里</b>（读本端那张 {@link #BRAKE_HOLD_CLIENT} /
+	 * {@link #BRAKE_HOLD_SERVER}）。
+	 *
+	 * <p>三个消费方：{@link #canAlignOnGround}（保持段不回正）、{@link #applyBrake} 自己，
+	 * 以及 {@code SkiGlide.applyMomentumSkis} / {@code SkiBoost} / {@code ClientInputMixin}（保持段不推速度）。
+	 */
+	public static boolean isBrakeHolding(Entity entity) {
+		return table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, entity.level().isClientSide())
+				.get(entity.getId()) != null;
+	}
+
 	// ---------------------------------------------------------------- 落地对齐（双板专用）
 
 	/**
@@ -795,10 +990,11 @@ public final class AlpineSkiControl {
 	 *       （后者兜坡面 {@code onGround} 逐 tick 抖动；{@code vy ≤ 0} 把起跳 / 上升段挡住）。
 	 *       真腾空 / 跳崖时仍不掰方向（空中改速度方向会把人「拽」着走）；</li>
 	 *   <li><b>没按「反向键」</b>：{@code input} 为 <b>null 时放行</b>（拿不到输入不该关掉对齐），
-	 *       {@code input.backward()} 为 true 直接返回 false —— 刹车 / 倒滑这一 tick 不拨方向；
-	 *       <b>对称的一条</b>：{@code input.forward()} 且 {@link #isMovingBackward(Entity)} 为真（反脚刹车）
+	 *       {@link #isBrakingInput} 为 true 直接返回 false（0.05 口径，与刹车接管同一份判据）—— 刹车 / 倒滑
+	 *       这一 tick 不拨方向；<b>对称的一条</b>：{@code input.forward()} 且速度还在身体后方一侧（反脚刹车）
 	 *       也返回 false —— 否则按 W 会先把倒滑速度沿短弧摆回前面（用户实测的「掰回前方」），
-	 *       而刹车分支要的是先刹住倒滑、刹到停了才换成往前滑。横着滑（两个判据都不成立）时按 W 照旧摆方向。</li>
+	 *       而刹车分支要的是先刹住倒滑、刹到停了才换成往前滑。横着滑（两个判据都不成立）时按 W 照旧摆方向；
+	 *       刹到 0 的<b>保持段</b>（{@link #isBrakeHolding}）同样不拨方向。</li>
 	 *   <li>水平速度<b>平方 &gt; 1.0E-4</b> —— 几乎停下就不值得掰方向；</li>
 	 *   <li><b>没顶着墙</b>：{@link SkiGlide#isAgainstWall} 为真 → 不掰 —— <b>顶墙那一 tick 跳过</b>：
 	 *       这一 tick 刚掰过去的角度会在同一 tick 的 {@code Entity#move()} 里被逐轴裁剪吃掉，
@@ -813,8 +1009,13 @@ public final class AlpineSkiControl {
 			return false;
 		}
 		// 反向键那一 tick 不回正（双向对称）：正向按 S ＝ 刹车 / 倒滑；反脚按 W ＝ 刹车。
-		// 反脚那条必须带 isMovingBackward —— 横着滑时按 W 仍是「往前摆方向」，不能一并挡掉。
-		if (input != null && (input.backward() || (input.forward() && isMovingBackward(entity)))) {
+		// 用 isBrakingInput（0.05 口径，与刹车接管同一份判据）：横着滑时按 W 仍是「往前摆方向」，不会一并挡掉。
+		if (isBrakingInput(entity, input)) {
+			return false;
+		}
+		// 刹到 0 的保持段也不回正：那段水平速度被锁 0，「方向」本来就没意义；
+		// 更要紧的是保持段结束那一 tick 不能顺手把刚归零的方向掰到身体轴线上（刹车整段都不该拨方向）。
+		if (isBrakeHolding(entity)) {
 			return false;
 		}
 		Vec3 motion = entity.getDeltaMovement();

@@ -42,6 +42,17 @@ public abstract class LocalPlayerJumpMixin {
 		// 1.20.1 的 LocalPlayer.input 是公开字段（jumping = 空格），永不为 null
 		boolean holdingJump = self.input != null && self.input.jumping;
 		SkiAir.tryJump(self, SkiAir.tuning(self), holdingJump, self.onGround());
+		// 双板：<b>刹车</b>（按下即线性减速、掉多少留多少）—— 必须先于回正、且都在 travel 之前：
+		// ① 回正在刹车 tick 本来就跳过（isBrakingInput），保持段也要跳过（canAlignOnGround 里查保持表），
+		//    所以刹车排在前面不会与回正抢速度方向；
+		// ② 本机玩家是客户端权威，客户端这一 tick 写下去的速度就是本 tick 真正用于位移的速度 ——
+		//    排在 aiStep HEAD 才落在 travel 前面；travel 之后还有一份线性斜坡接管
+		//    （SkisClient#tickBrakeAfterTravel，见本类末尾的 RETURN 注入）。
+		// 服务端另有一份（SkiGlide.applyMomentumSkis，给其他玩家看 + 管动量账本）。
+		// 1.20.1 没有 26.2 的 Input 记录，键态由 LocalPlayer#input 打包成 SkiKeys。
+		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
+			AlpineSkiControl.applyBrake(self, SkisClient.keysOf(self));
+		}
 		// 双板：速度方向朝身体轴线限幅回正 —— 只对本机玩家跑（位置是**客户端权威**，本机速度才是
 		// 真正用于位移的那个；服务端那份写入要算出误差才发 SetEntityMotion，客户端撞墙
 		// 把方向裁歪时服务端没有误差、不发包，所以这里也必须自己再掰一次（同一份实现）。
@@ -50,6 +61,23 @@ public abstract class LocalPlayerJumpMixin {
 		// 单板有自己的 carve 回正（SnowboardControl#alignCarveHeading），这里不碰。
 		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
 			AlpineSkiControl.alignVelocity(self, SkisClient.keysOf(self));
+		}
+	}
+
+	/**
+	 * <b>双板刹车：位移之后的线性斜坡接管</b>（{@link SkisClient#tickBrakeAfterTravel}）。
+	 *
+	 * <p><b>必须在 {@code travel()} 之后</b>：原版 {@code travel()} 每 tick 先按 WASD 推一把、再按地面摩擦
+	 * 吃掉约 45% 速度，写在 HEAD（{@code applyBrake} 那一份）的速度同一 tick 就被碾过（实测 0.2951 →
+	 * 0.1023 → 0.0194）。RETURN 是这一 tick 的最后一个写点：写下去的速度就是下一 tick 的起点。输入已在
+	 * {@code ClientInputMixin} 里整份清零，所以这里写多少就是多少。
+	 */
+	@Inject(method = "aiStep", at = @At("RETURN"))
+	private void skis$brakeRampAfterTravel(CallbackInfo ci) {
+		LocalPlayer self = (LocalPlayer) (Object) this;
+		// 只本机、只双板（单板的刹车走 SnowboardControl，不碰）
+		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
+			SkisClient.tickBrakeAfterTravel(self);
 		}
 	}
 }

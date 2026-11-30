@@ -4,6 +4,8 @@ import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SnowboardControl;
 import com.hzhe9.skis.client.ShoulderSurfingCompat;
+import com.hzhe9.skis.client.SkisClient;
+import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.Input;
 import net.minecraft.client.player.KeyboardInput;
@@ -94,6 +96,18 @@ public abstract class ClientInputMixin {
 		float moveY = input.forwardImpulse;
 		if (!SnowboardControl.isSnowboard(player)) {
 			// ——— 双板 ———
+			// 【刹车 / 保持段：输入整份清零】否则原版 travel() 会按 S 的输入把玩家往后推，
+			// 同一 tick 里就把客户端写的刹车速度碾掉（实测：in=0.2951 → 0.1023 → 0.0194，
+			// 两 tick 内速度崩到底、方向翻 180°）。刹车期间的速度由
+			// SkisClient#tickBrakeAfterTravel 在 travel 之后按线性斜坡写，不靠输入。
+			// 保持段走完（isBrakeHolding 为假）后自然回到下面的正常逻辑。
+			// 1.20.1 的等价物是「两个 impulse 都写 0」（26.2 是 setReturnValue(Vec2.ZERO)）。
+			SkiKeys keys = SkisClient.keysOf(player);
+			if (AlpineSkiControl.isBrakingInput(player, keys) || AlpineSkiControl.isBrakeHolding(player)) {
+				input.leftImpulse = 0.0F;
+				input.forwardImpulse = 0.0F;
+				return;
+			}
 			// A / D 只转身体（AlpineSkiControl.turnBody），横向分量在这里清掉；前后分量按 δ = 身体朝向 − 视角
 			// 旋到视角坐标系 —— 原版是按视角解释输入的，转完之后 W / S 就是沿身体前后走
 			// （身体转过身后按 W 仍朝身体前方溜，而不是朝镜头前方）。δ = 0 时退化成 (0, move.y)。

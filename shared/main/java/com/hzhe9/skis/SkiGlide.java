@@ -581,27 +581,34 @@ public final class SkiGlide {
 		return carving ? SnowboardControl.carveMomentumDecay() : SnowboardControl.momentumDecay();
 	}
 
-	/** 双板分支：按 S 刹车 / 落地对齐，返回本 tick 的动量衰减；刹车那一 tick 已经结算时为 {@code null}。 */
+	/**
+	 * 双板分支：刹车（按下即线性减速、到 0 短暂保持）/ 落地对齐，返回本 tick 的动量衰减；
+	 * 刹车或保持段的这一 tick 已经结算时为 {@code null}。
+	 */
 	private static Double applyMomentumSkis(ServerPlayer player, Integer id, Vec3 motion, double speed,
 			double momentum, SkiKeys keys) {
 		// ——— 双板 ———
-		// 按 S 且还在往前滑 ＝ 刹车：动量与速度一起按 BRAKE_DECAY 衰减，方向不翻。
-		// （以前的写法把 S 也当成「想往后走」，于是高速按 S 只会把速度方向拨反，一点没减下来。）
-		// 反脚按 W 与正向按 S 是同一个动作的两侧：都共用 BRAKE_DECAY 与 BRAKE_MIN_ALIGN，只是作用在相反的行进方向上。
-		boolean braking = keys != null && ((keys.backward() && AlpineSkiControl.isMovingForward(player)) || (keys.forward() && AlpineSkiControl.isMovingBackward(player)));
-		if (braking) {
-			// 刹车：方向**不翻**（只按比例缩），y 分量不动
-			double braked = speed * AlpineSkiControl.brakeDecay();
-			Vec3 horizontal = new Vec3(motion.x, 0.0D, motion.z);
-			if (horizontal.lengthSqr() > 1.0E-6D) {
-				double keep = braked / horizontal.length();
-				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
-				player.hurtMarked = true;
-			}
-			// 动量跟着速度一起掉（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
-			// 否则刹到近 0 后 isMovingForward 变假、刹车分支退出，applyMomentum 的托底又会按旧动量把速度写回来
-			// （卡在原地、松手就走）。
-			if (braked < MOMENTUM_MIN) {
+		// ——— 保持段：刹到 0 之后锁 0 一小会儿（「稍微停一下」）———
+		// 期间即使还按着 S / W 也不往后走：否则刹到 0 的下一 tick 按键立刻被当成「往反方向起步」，
+		// 体感就是「一减就瞬间到 0、然后直接开始后退」。剩余 tick 归零之后才放行（那时才允许反向起滑）。
+		// ——— 刹车：双向共用一份判据（正向按 S / 反脚按 W），按下即接管 ———
+		// 判据是 AlpineSkiControl.isBrakingInput（点积 0.05 口径）：只要速度还沿这一侧走就刹，
+		// 没有旧写法「点积不到 0.3 就完全不减速」的空档 —— 那是用户实测的「按住 S 前一段不减速」。
+		boolean holding = AlpineSkiControl.isBrakeHolding(player);
+		boolean braking = AlpineSkiControl.isBrakingInput(player, keys);
+		if (holding || braking) {
+			// 线性减速 / 到 0 进保持段 / 保持段递减并锁 0 —— 全部走 AlpineSkiControl 那<b>唯一一份</b>
+			// （客户端在本机玩家上也跑同一份：{@code LocalPlayer#aiStep} HEAD，那一份才压得住本机速度）。
+			// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
+			// 数值一律取 AlpineSkiControl 的 getter，不许在这里写字面量。
+			// <b>客户端另有一份同数值的刹车</b>（{@code AlpineSkiControl#applyBrake}）：位置是客户端权威，
+			// 这一份是给其他玩家看 + 管动量账本的，光靠它压不住本机速度。
+			AlpineSkiControl.applyBrake(player, keys);
+			double braked = player.getDeltaMovement().horizontalDistance();
+			// 动量跟着刹车后的速度走（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
+			// 否则刹到近 0 后动量托底又会按旧动量把速度写回来（卡在原地、松手就走）。
+			// 于是松手时 momentum ≈ 当前 speed，下面「speed < momentum 才托底」那条不会把速度抬高。
+			if (braked <= 1.0E-9D) {
 				MOMENTUM.remove(id);
 			} else {
 				MOMENTUM.put(id, braked);
