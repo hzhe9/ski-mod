@@ -275,10 +275,11 @@ public class SkisClient {
 				// 495 / 585…，夹出来恒为上限、且自己不会回到真实夹角 —— 头模型就永久冻在背后（用户实测的回归）。
 				// 视 yaw 与身体朝向都是这一 tick 的瞬时值，所以从 ±90 以外转回来时头当 tick 就继续跟视角。
 				//
-				// <b>唯一的例外是「翻侧」</b>：视角扫过正背后时头模型的目标从 +90 翻到 −90，旧写法一 tick 之内
-				// 横穿 180°（看上去是头一下从左甩到右）。交给 HeadTurnSmoothing：没翻侧时它逐字返回
-				// headModelOffset(...)（1:1、没有滞后），需要翻侧时按 15°/tick 从后脑绕过去（180° ≈ 12 tick）。
-				// 它返回的可能是 270 这种超圈值（= −90），所以渲染前 wrapDegrees。
+				// <b>唯一的例外是「翻侧」</b>：视角扫过正背后时头模型的目标从 +90 翻到 −90（差 180°），
+				// 旧写法一 tick 之内就横穿过去（看上去是头一下从左甩到右）。交给 HeadTurnSmoothing：没翻侧时
+				// 它逐字返回 headModelOffset(...)（1:1、没有滞后），需要翻侧时按 15°/tick <b>绕过正前方</b>
+				// （180° ⇒ 12 tick ≈ 0.6 s；26.2 限位 ±120° 时是 240° / 16 tick）—— 从后脑那一侧抄过去现实里脖子做不到。
+				// 它返回的值本来就在 ±90° 内，这里 wrapDegrees 只是无害兜底。
 				// 骑乘 / 睡觉时整段不写，把这几个语义留给原版（睡眠的 yHeadRot 由原版管）。
 				player.setYHeadRot(yaw + Mth.wrapDegrees(
 						HeadTurnSmoothing.tick(player.getId(), yaw, player.getYRot(), board)));
