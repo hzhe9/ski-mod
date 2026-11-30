@@ -870,6 +870,29 @@ public final class AlpineSkiControl {
 	}
 
 	/**
+	 * <b>进入「刹到 0 后的保持段」</b>（只服务双板）：本端那张保持表写
+	 * {@link #BRAKE_HOLD_TICKS}，水平速度立即写 0（{@code y} 不动）。
+	 *
+	 * <p>为什么要有这个入口：客户端的刹车现在分两段——{@code aiStep} HEAD 的
+	 * {@link #applyBrake}（保持段 / 什么都不做）与 {@code aiStep} RETURN 的斜坡接管
+	 * （{@code SkisClient#tickBrakeAfterTravel}，按 {@code S₀ − BRAKE_STEP × n} 直接写速度）。
+	 * 斜坡走到 0 时必须能把「保持 0」交回 {@link #applyBrake} 的现有机制（下一 tick HEAD 就会看到
+	 * 表里的剩余 tick 数并继续锁 0）。
+	 *
+	 * @param entity 穿板的玩家（按 {@code level().isClientSide()} 选本端那张表）
+	 */
+	public static void startBrakeHold(Entity entity) {
+		if (SnowboardControl.isSnowboard(entity)) {
+			return;   // 只服务双板
+		}
+		boolean clientSide = entity.level().isClientSide();
+		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).put(entity.getId(), BRAKE_HOLD_TICKS);
+		Vec3 motion = entity.getDeltaMovement();
+		entity.setDeltaMovement(0.0D, motion.y, 0.0D);
+		entity.hurtMarked = true;
+	}
+
+	/**
 	 * <b>这个实体在本端是不是还在「刹到 0 后的保持段」里</b>（读本端那张 {@link #BRAKE_HOLD_CLIENT} /
 	 * {@link #BRAKE_HOLD_SERVER}）。
 	 *

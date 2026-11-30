@@ -9,6 +9,9 @@ import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SnowboardControl;
 import com.hzhe9.skis.config.SkisConfig;
 import com.hzhe9.skis.SwingHooks;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 import com.hzhe9.skis.platform.SkiPlatforms;
 import net.minecraft.client.Minecraft;
@@ -22,6 +25,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.phys.Vec3;
 
 public class SkisClient {
 	/**
@@ -351,6 +355,87 @@ public class SkisClient {
 		// 传本 tick 已经转完的身体朝向（tickMotion 先跑）：增量由 tickTurnLean 自己与上一 tick 比
 		AlpineSkiControl.tickTurnLean(self.getId(),
 				AlpineSkiControl.bodyYaw(self.getId(), self.getYRot(), true));
+	}
+
+	/**
+	 * 双板刹车斜坡的三张表（<b>纯客户端</b>，只在本机玩家上维护）：
+	 * 按下那一刻的水平单位方向 / S₀（水平速度）/ 刹车 tick 序号 n。
+	 * 三张表同生同死（读写都在 {@link #tickBrakeAfterTravel}）。
+	 */
+	private static final Map<Integer, Vec3> BRAKE_RAMP_DIR = new HashMap<>();
+	private static final Map<Integer, Double> BRAKE_RAMP_SPEED = new HashMap<>();
+	private static final Map<Integer, Integer> BRAKE_RAMP_TICKS = new HashMap<>();
+
+	/** 丢掉本机这条斜坡的全部状态（三张表一起清）。 */
+	private static void forgetBrakeRamp(int id) {
+		BRAKE_RAMP_DIR.remove(id);
+		BRAKE_RAMP_SPEED.remove(id);
+		BRAKE_RAMP_TICKS.remove(id);
+	}
+
+	/**
+	 * <b>双板刹车：在 {@code travel()} 之后接管速度</b>（线性斜坡）。
+	 *
+	 * <p>为什么必须在位移之后：26.2 本机玩家是客户端权威，原版 {@code travel()} 每 tick
+	 * 会按输入推一把、再按地面摩擦吃掉约 45% 速度；写在 HEAD（travel 之前）的值
+	 * 会被同一 tick 的 travel 碾过（日志：0.2951 → 0.1023 → 0.0194）。所以输入已在
+	 * {@code ClientInputMixin} 里整份清零，速度在 {@code aiStep} 的 RETURN 直接写。
+	 *
+	 * <p>算法：记下按下那一刻的水平单位方向与 S₀，第 n 个刹车 tick 写
+	 * {@code S_n = max(0, S₀ − BRAKE_STEP×n)}，方向固定为按下那一刻的单位向量、{@code y} 不动；
+	 * S 归 0 后交给 {@link AlpineSkiControl#startBrakeHold}（保持段由 {@code applyBrake} 现有机制接管）。
+	 * 没在刹（松手）就只清状态、<b>不写速度</b> —— 松手就保持当前值。
+	 */
+	public static void tickBrakeAfterTravel(LocalPlayer self) {
+		if (self == null) {
+			return;
+		}
+		int id = self.getId();
+		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+			forgetBrakeRamp(id);
+			return;
+		}
+		// 与 applyBrake（aiStep HEAD）的分工：它负责保持段与「什么都不做」；一旦它已经把速度写成 0 /
+		// 进入保持段，这一份就不能再写 —— 否则两边互相抵消。
+		if (AlpineSkiControl.isBrakeHolding(self)) {
+			forgetBrakeRamp(id);
+			return;
+		}
+		Vec3 motion = self.getDeltaMovement();
+		if (!AlpineSkiControl.isBrakingInput(self, self.input.keyPresses)) {
+			// 没在刹：只清状态，不写速度（松手就停在当前这个值）
+			forgetBrakeRamp(id);
+			return;
+		}
+		Vec3 dir = BRAKE_RAMP_DIR.get(id);
+		double s0;
+		int n;
+		if (dir == null) {
+			// 首次进入：记下这一刻的水平方向与 S₀（n 从 0 起）
+			double speed = motion.horizontalDistance();
+			dir = speed > 1.0E-6D ? new Vec3(motion.x / speed, 0.0D, motion.z / speed) : Vec3.ZERO;
+			s0 = speed;
+			n = 0;
+			BRAKE_RAMP_DIR.put(id, dir);
+			BRAKE_RAMP_SPEED.put(id, s0);
+		} else {
+			s0 = BRAKE_RAMP_SPEED.getOrDefault(id, 0.0D);
+			n = BRAKE_RAMP_TICKS.getOrDefault(id, 0) + 1;
+		}
+		double speed = Math.max(0.0D, s0 - AlpineSkiControl.brakeStep() * n);
+		BRAKE_RAMP_TICKS.put(id, n);
+		// 方向固定为按下那一刻的水平单位向量，y 分量原样不动
+		self.setDeltaMovement(dir.x * speed, motion.y, dir.z * speed);
+		if (speed <= 0.0D) {
+			// 到 0：保持段交给 applyBrake；斜坡状态同步丢掉 ——
+			// 保持段结束后不能拿过期的 S₀ / n 再刹一遍（那会直接又进保持段、锁死）
+			forgetBrakeRamp(id);
+			AlpineSkiControl.startBrakeHold(self);
+		}
+		// [skis-brake-dbg] 临时诊断（定位后整段删）
+		SkisMod.LOGGER.info(String.format(Locale.ROOT,
+				"[skis-brake-dbg] C ramp id=%d n=%d s0=%.4f s=%.4f dir=(%.3f,%.3f) y=%.4f",
+				id, n, s0, speed, dir.x, dir.z, motion.y));
 	}
 
 	/**

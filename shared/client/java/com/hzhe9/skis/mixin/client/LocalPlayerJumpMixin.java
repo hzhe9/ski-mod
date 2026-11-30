@@ -4,6 +4,7 @@ import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SkiAir;
 import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SnowboardControl;
+import com.hzhe9.skis.client.SkisClient;
 import net.minecraft.client.player.LocalPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -54,6 +55,23 @@ public abstract class LocalPlayerJumpMixin {
 		// 单板有自己的 carve 回正（SnowboardControl#alignCarveHeading），这里不碰。
 		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
 			AlpineSkiControl.alignVelocity(self, self.input.keyPresses);
+		}
+	}
+
+	/**
+	 * <b>双板刹车：位移之后的线性斜坡接管</b>（{@link SkisClient#tickBrakeAfterTravel}）。
+	 *
+	 * <p><b>必须在 {@code travel()} 之后</b>：原版 {@code travel()} 每 tick 先按 WASD 推一把、再按地面摩擦
+	 * 吃掉约 45% 速度，写在 HEAD（{@code applyBrake} 那一份）的速度同一 tick 就被碾过。
+	 * RETURN 是这一 tick 的最后一个写点：写下去的速度就是下一 tick 的起点。输入已在
+	 * {@code ClientInputMixin} 里整份清零，所以这里写多少就是多少。
+	 */
+	@Inject(method = "aiStep", at = @At("RETURN"))
+	private void skis$brakeRampAfterTravel(CallbackInfo ci) {
+		LocalPlayer self = (LocalPlayer) (Object) this;
+		// 只本机、只双板（单板的刹车走 SnowboardControl，不碰）
+		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
+			SkisClient.tickBrakeAfterTravel(self);
 		}
 	}
 }
