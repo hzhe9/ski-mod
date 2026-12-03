@@ -51,7 +51,7 @@ import net.minecraft.world.phys.Vec3;
  * <p><b>视角</b>：<b>不限位</b>（与单板同一套，见 {@code client/SkiViewSmoothing}）—— 鼠标能转满一圈、背后也能看。
  * <b>按 A / D 转身时视角跟着转同样多</b>（同速同向，见上），其它时候视角在世界坐标里不动、身体在下面转。
  * 限的只是<b>头模型</b>：渲染出来的那颗头相对身体朝向硬夹在
- * ±{@code HEAD_MODEL_LIMIT_DEGREES} 90°（{@link SnowboardControl#headModelOffset}，两块板共用同一套无状态现算）。
+ * ±{@code HEAD_MODEL_LIMIT_DEGREES} 120°（{@link SnowboardControl#headModelOffset}，两块板共用同一套无状态现算）。
  * 曾经有一条 {@code VIEW_LIMIT_DEGREES} 把<b>视角</b>夹在身体左右各 90°，用户 2026-11-18 要求改成单板那套之后已删除。
  */
 public final class AlpineSkiControl {
@@ -72,7 +72,7 @@ public final class AlpineSkiControl {
 	 */
 	private static final float TURN_RATE_DEGREES = 5.0F;
 	// 视角限位（VIEW_LIMIT_DEGREES 90°）已按用户 2026-11-18 的要求删除：双板视角与单板一样不限位，
-	// ±90° 只剩「头模型」的夹（SnowboardControl.HEAD_MODEL_LIMIT_DEGREES / headModelOffset），见类注释。
+	// ±120° 只剩「头模型」的夹（SnowboardControl.HEAD_MODEL_LIMIT_DEGREES / headModelOffset），见类注释。
 
 	/**
 	 * W 时身体每 tick 朝视角方向转多少度（<b>4.8</b>°/tick ＝ 96°/s；90° 残余约 19 tick ≈ 0.9 s 对齐，

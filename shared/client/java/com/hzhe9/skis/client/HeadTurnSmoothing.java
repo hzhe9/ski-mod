@@ -6,36 +6,35 @@ import net.minecraft.util.Mth;
 
 /**
  * <b>第三人称头模型的「扭头」过渡</b>：把 {@link SnowboardControl#headModelOffset} 那个
- * 无状态的 ±90° 夹包成一条按 tick 推进的角速度路径 —— 只在<b>视角扫过正背后</b>（相对角越过 ±180°、
- * 头的目标从 +90 翻到 −90 或反过来）时生效，其余时候与旧实现<b>逐字一致</b>。
+ * 无状态的 ±120° 夹包成一条按 tick 推进的角速度路径 —— 只在<b>视角扫过正背后</b>（相对角越过 ±180°、
+ * 头的目标从 +120 翻到 −120 或反过来）时生效，其余时候与旧实现<b>逐字一致</b>。
  *
  * <p><b>为什么需要它</b>：{@code headModelOffset} 先把相对角 {@code Mth.wrapDegrees} 折到 (−180°, 180°]
- * 再夹 ±90，于是视角从背后这一点跨过去时（+179 → −179），夹出来的目标从 <b>+90 直接翻成 −90</b> ——
- * 一 tick 之内头模型横穿 180°（看上去像「头一下从左甩到右」，用户 2026-11-19 的口径：要一个慢一点的扭头过程）。
- * 这条规则本身没错（|rel| ≥ 90 就停在肩上），缺的是「从一侧绕到另一侧」的那段路。
+ * 再夹 ±120，于是视角从背后这一点跨过去时（+179 → −179），夹出来的目标从 <b>+120 直接翻成 −120</b> ——
+ * 一 tick 之内头模型横穿 240°（看上去像「头一下从左甩到右」，用户 2026-11-19 的口径：要一个慢一点的扭头过程）。
+ * 这条规则本身没错（|rel| ≥ 120 就停在限位上），缺的是「从一侧绕到另一侧」的那段路。
  *
  * <p><b>两条路</b>（每 tick 一次，只对本机玩家）：
  * <ol>
  *   <li><b>普通跟随仍 1:1</b>：目标与当前平滑值的<b>折圈</b>距离 ≤ {@link SnowboardControl#HEAD_MODEL_LIMIT_DEGREES}
- *       90° 时，直接返回 {@code headModelOffset(视 yaw − 身体朝向)} —— <b>逐 tick 逐字等于旧值</b>，
+ *       120° 时，直接返回 {@code headModelOffset(视 yaw − 身体朝向)} —— <b>逐 tick 逐字等于旧值</b>，
  *       没有滞后、没有插值；平滑值也随手写成同一个数，不积累任何偏移。</li>
- *   <li><b>只有需要翻侧时才扭头</b>：上式 > 90°（等价于「翻侧：+90 → −90」）时进入扭头状态，
+ *   <li><b>只有需要翻侧时才扭头</b>：上式 > 120°（等价于「翻侧：+120 → −120」）时进入扭头状态，
  *       每 tick 朝目标走 {@link #HEAD_TURN_SWEEP_DEGREES_PER_TICK} 24°，残余 &lt;
- *       {@link #HEAD_TURN_SNAP_DEGREES} 1° 时吸附并退出（那 180° 的翻侧走 <b>8 tick ≈ 0.4 s</b>）。</li>
+ *       {@link #HEAD_TURN_SNAP_DEGREES} 1° 时吸附并退出（那 240° 的翻侧走 <b>10 tick ≈ 0.5 s</b>）。</li>
  * </ol>
  *
  * <p><b>绕过正前方，不从后脑绕</b>：翻侧那段用<b>不折圈的原差</b> {@code target − state.angle} 定步长方向。
- * 两端都落在 [−90°, +90°] 内，原差 ∈ [−180°, +180°]，<b>符号一变就必然经过 0°（正前方）</b>：
- * +90 → +75 → … → 0 → … → −75 → −90，共 12 步。绝不走折圈后的 180° 短弧/等长弧 ——
+ * 两端都落在 [−120°, +120°] 内，原差 ∈ [−240°, +240°]，<b>符号一变就必然经过 0°（正前方）</b>：
+ * +120 → +96 → … → 0 → … → −96 → −120，共 10 步。绝不走折圈后的 120° 短弧 ——
  * 从<b>模型背后（后脑那一侧）</b>抄过去的话，现实的脖子从背后绕不过去，只有从胸前过去才是可动的姿势
  * （用户 2026-11-23 的口径：头要从前面转过去）。
  *
- * <p><b>与 26.2 的数值差</b>：26.2 的头模型限位是 ±120°，翻侧是 240°、16 tick（0.8 s）；
- * 1.20.1 的 {@link SnowboardControl#HEAD_MODEL_LIMIT_DEGREES} 是 ±90°（两块板共用、不动单板），
- * 所以这里同样的规则是 180°、12 tick（0.6 s）—— <b>路径与判据完全一致，只是限位不同</b>。
+ * <p><b>与 26.2 同值</b>：两边的头模型限位都是 ±{@link SnowboardControl#HEAD_MODEL_LIMIT_DEGREES} 120°，
+ * 所以翻侧都是 240°、10 tick（0.5 s），判据与路径逐字相同。
  *
  * <p><b>转身途中再反向</b>：原差天然取「当前平滑值 → 新目标」的直线，视角中途又转回来时下一 tick 就按新目标
- * 重新定步长方向（仍在 [−90°, +90°] 内线性走），不会出现绕圈突变或跳变。
+ * 重新定步长方向（仍在 [−120°, +120°] 内线性走），不会出现绕圈突变或跳变。
  *
  * <p><b>状态按实体 id 存</b>（{@link IdMap}，上限 64 条、超了淘汰最旧）：平滑值 + 是否在扭头 +
  * 当时是哪块板（换板即作废）。脱板 / 不滑行（{@code SkisClient#tickPlayerMotion} 的清理支路）与换世界
@@ -44,9 +43,9 @@ import net.minecraft.util.Mth;
  */
 public final class HeadTurnSmoothing {
 	/**
-	 * 扭头时的角速度（度/tick）：24°/tick，翻侧那 <b>180°</b>（本分支限位 ±90°）正好走
-	 * <b>8 tick（0.4 s）</b>；26.2 限位 ±120° 时是 240° / 10 tick。
-	 * 想更慢就调小（12°/tick ⇒ 15 tick），想更快就调大；只影响翻侧那一段，普通跟随不看它。
+	 * 扭头时的角速度（度/tick）：24°/tick，翻侧那 <b>240°</b>（头模型限位 ±120°）正好走
+	 * <b>10 tick（0.5 s）</b>。
+	 * 想更慢就调小（12°/tick ⇒ 20 tick），想更快就调大；只影响翻侧那一段，普通跟随不看它。
 	 */
 	public static final float HEAD_TURN_SWEEP_DEGREES_PER_TICK = 24.0F;
 
@@ -56,7 +55,7 @@ public final class HeadTurnSmoothing {
 	/** 一条实体 id 的扭头状态。 */
 	private static final class State {
 		/**
-		 * 当前平滑值（度，<b>始终留在 [−90°, +90°]</b>：翻侧沿原差线性穿过 0°，
+		 * 当前平滑值（度，<b>始终留在 [−120°, +120°]</b>：翻侧沿原差线性穿过 0°，
 		 * 不再借 {@code target + 360·k} 那种超圈等价角）。
 		 */
 		float angle;
@@ -73,7 +72,7 @@ public final class HeadTurnSmoothing {
 	}
 
 	/**
-	 * 推进一 tick，返回<b>头模型相对身体朝向的 yaw</b>（度，落在 [−90°, +90°]：翻侧沿原差穿过正前方的 0°）。
+	 * 推进一 tick，返回<b>头模型相对身体朝向的 yaw</b>（度，落在 [−120°, +120°]：翻侧沿原差穿过正前方的 0°）。
 	 *
 	 * <p>调用方照旧写 {@code yHeadRot = 身体朝向 + Mth.wrapDegrees(本方法(...))}（那层 {@code wrapDegrees}
 	 * 现在只是无害的兜底：返回值本身已不超圈）。
@@ -89,7 +88,7 @@ public final class HeadTurnSmoothing {
 		if (!Float.isFinite(offset)) {
 			return offset;   // NaN / ∞：别把状态写脏
 		}
-		// 旧实现逐字保留的「目标」：先折到 (−180°, 180°]、再夹 ±90°（|rel| ≥ 90 就停在肩上）
+		// 旧实现逐字保留的「目标」：先折到 (−180°, 180°]、再夹 ±120°（|rel| ≥ 120 就停在限位上）
 		float target = SnowboardControl.headModelOffset(offset);
 
 		State state = STATES.get(entityId);
@@ -103,7 +102,7 @@ public final class HeadTurnSmoothing {
 		}
 
 		// 视角本身没被夹（|偏角| ≤ 限位）＝「目标就是视角本身」，这才允许 1:1 直接跟随；
-		// 越过限位之后目标被钉在 ±90，翻侧那一下要靠扭头顶替，不能一 tick 横穿 180°。
+		// 越过限位之后目标被钉在 ±120，翻侧那一下要靠扭头顶替，不能一 tick 横穿 240°。
 		// 这里的距离仍按折圈短弧量（只用来判「近不近」，不参与扭头步进）。
 		float followDelta = Mth.wrapDegrees(target - state.angle);
 		if (!state.sweeping && Math.abs(followDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
@@ -113,8 +112,8 @@ public final class HeadTurnSmoothing {
 		}
 
 		// ——— 扭头：每 tick 恒定 HEAD_TURN_SWEEP_DEGREES_PER_TICK，朝目标走，残余 1° 内吸附并退出 ———
-		// 步长方向用<b>不折圈的原差</b>：两端都在 [−90°, +90°]，原差 ∈ [−180°, +180°]，
-		// 走的就是穿过 0°（正前方）的那条 —— +90 → 0 → −90 共 180°、12 tick ≈ 0.6 s，
+		// 步长方向用<b>不折圈的原差</b>：两端都在 [−120°, +120°]，原差 ∈ [−240°, +240°]，
+		// 走的就是穿过 0°（正前方）的那条 —— +120 → 0 → −120 共 240°、10 tick ≈ 0.5 s，
 		// 而不是从后脑那一侧抄过去（脖子从背后绕不过去）。
 		state.sweeping = true;
 		float delta = target - state.angle;
@@ -125,7 +124,7 @@ public final class HeadTurnSmoothing {
 		}
 		state.angle += Mth.clamp(delta, -HEAD_TURN_SWEEP_DEGREES_PER_TICK, HEAD_TURN_SWEEP_DEGREES_PER_TICK);
 		if (Math.abs(target - state.angle) <= HEAD_TURN_SNAP_DEGREES) {
-			// 到了：直接写目标（本来就在 ±90 内，不用再折圈），下一 tick 起就是普通 1:1
+			// 到了：直接写目标（本来就在 ±120 内，不用再折圈），下一 tick 起就是普通 1:1
 			state.angle = target;
 			state.sweeping = false;
 			return target;

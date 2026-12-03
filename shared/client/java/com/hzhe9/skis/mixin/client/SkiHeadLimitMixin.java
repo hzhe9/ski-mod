@@ -15,9 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * {@code headOffset}。<b>两块板都<b>不限位</b></b>（双板原先那条 {@code AlpineSkiControl.VIEW_LIMIT_DEGREES}
  * 90° 已删除，单板本来就没有）—— 所以这里既不撤角度、也不写回 yRot，只折回整圈。
  *
- * <p><b>±90° 只剩头模型</b>：{@code client/SkisClient} 每 tick 写
+ * <p><b>±120° 只剩头模型</b>：{@code client/SkisClient} 每 tick 写
  * {@code yHeadRot = 身体朝向 + SnowboardControl.headModelOffset(视 yaw − 身体朝向)}，内部<b>先
- * {@code Mth.wrapDegrees} 折叠、再夹 ±90°</b>（无状态：每 tick 现算，没有任何跨 tick 累加量）。
+ * {@code Mth.wrapDegrees} 折叠、再夹 ±120°</b>（无状态：每 tick 现算，没有任何跨 tick 累加量）。
  *
  * <p>拦的是鼠标转视角的入口 {@code Entity#turn(double, double)}：
  * <ul>
