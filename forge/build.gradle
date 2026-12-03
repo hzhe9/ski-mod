@@ -1,0 +1,43 @@
+// Forge 1.20.1 子工程（阶段 A：先只跑通构建链，适配层随后写）
+// 与 ../fabric 共享 ../shared 的加载器无关源码。
+plugins {
+	id 'net.minecraftforge.gradle' version "${fg_version}"
+}
+
+repositories {
+	maven {
+		name = 'Forge'
+		url = 'https://maven.minecraftforge.net/'
+	}
+	mavenCentral()
+}
+
+minecraft {
+	// 与 fabric 侧一致：Mojang official。Forge 生产环境是 SRG，mixin 走 refmap。
+	mappings channel: 'official', version: project.minecraft_version
+}
+
+sourceSets {
+	main {
+		java.srcDirs = ['src/main/java', '../shared/main/java']
+		resources.srcDirs = ['src/main/resources', '../shared/main/resources']
+	}
+}
+
+dependencies {
+	minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
+}
+
+version = "${project.mod_version}-${project.minecraft_version}-forge"
+base {
+	archivesName = 'skis'
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 17
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_17
+	targetCompatibility = JavaVersion.VERSION_17
+}
