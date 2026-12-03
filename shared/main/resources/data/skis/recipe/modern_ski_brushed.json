@@ -11,7 +11,8 @@
     "components": {
       "minecraft:item_model": "skis:item/modern_ski_brushed",
       "minecraft:custom_name": {
-        "translate": "item.skis.modern_ski.brushed"
+        "translate": "item.skis.modern_ski.brushed",
+        "italic": false
       }
     }
   }

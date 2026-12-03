@@ -11,7 +11,8 @@
     "components": {
       "minecraft:item_model": "skis:item/snowboard_graphite",
       "minecraft:custom_name": {
-        "translate": "item.skis.snowboard.graphite"
+        "translate": "item.skis.snowboard.graphite",
+        "italic": false
       }
     }
   }

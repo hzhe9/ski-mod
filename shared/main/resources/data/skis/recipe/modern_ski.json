@@ -14,7 +14,8 @@
     "id": "skis:modern_ski",
     "components": {
       "minecraft:custom_name": {
-        "translate": "item.skis.modern_ski.wood"
+        "translate": "item.skis.modern_ski.wood",
+        "italic": false
       }
     }
   }

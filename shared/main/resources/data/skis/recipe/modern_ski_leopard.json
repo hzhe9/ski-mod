@@ -11,7 +11,8 @@
     "components": {
       "minecraft:item_model": "skis:item/modern_ski_leopard",
       "minecraft:custom_name": {
-        "translate": "item.skis.modern_ski.leopard"
+        "translate": "item.skis.modern_ski.leopard",
+        "italic": false
       }
     }
   }

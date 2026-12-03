@@ -116,14 +116,22 @@ public final class ModItems {
 				.build();
 	}
 
-	/** 造一个指定款式的成品（创造栏用；合成表里由配方的 components 实现同样效果）。 */
+	/**
+	 * 造一个指定款式的成品（创造栏用；合成表里由配方的 components 实现同样效果）。
+	 *
+	 * <p><b>名字不斜体</b>：{@code custom_name} 是「玩家起的名字」，原版一律按斜体渲染
+	 * （雪杖没有自定义名，所以它一直是正常字重）。这里给名字组件显式挂
+	 * {@code withItalic(false)} —— 只改样式，翻译键和文案仍全部取自 {@code lang}
+	 * （{@code item.skis.<base>.<variant>}），与创造栏 / 物品栏用的是同一条 key。
+	 */
 	static ItemStack variantStack(Item item, String base, String variant) {
 		ItemStack stack = new ItemStack(item);
 		if (!"wood".equals(variant)) {
 			stack.set(DataComponents.ITEM_MODEL,
 					Identifier.fromNamespaceAndPath(Constants.MOD_ID, "item/" + base + "_" + variant));
 		}
-		stack.set(DataComponents.CUSTOM_NAME, Component.translatable("item.skis." + base + "." + variant));
+		stack.set(DataComponents.CUSTOM_NAME, Component.translatable("item.skis." + base + "." + variant)
+				.withStyle(style -> style.withItalic(false)));
 		return stack;
 	}
 

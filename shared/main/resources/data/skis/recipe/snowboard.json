@@ -13,7 +13,8 @@
     "id": "skis:snowboard",
     "components": {
       "minecraft:custom_name": {
-        "translate": "item.skis.snowboard.wood"
+        "translate": "item.skis.snowboard.wood",
+        "italic": false
       }
     }
   }

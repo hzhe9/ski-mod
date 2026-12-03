@@ -11,7 +11,8 @@
     "components": {
       "minecraft:item_model": "skis:item/modern_ski_graphite",
       "minecraft:custom_name": {
-        "translate": "item.skis.modern_ski.graphite"
+        "translate": "item.skis.modern_ski.graphite",
+        "italic": false
       }
     }
   }
