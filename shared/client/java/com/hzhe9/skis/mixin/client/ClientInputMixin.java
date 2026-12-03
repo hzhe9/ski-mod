@@ -90,6 +90,17 @@ public abstract class ClientInputMixin {
 		// 会被下面那句 `move.x == 0 → Vec2.ZERO` 直接抹成 0 —— 越肩开着时单板 A/D 完全没反应。
 		// 现在越肩开着就把输入原样交回，单板的横移改在 modifyInput 的 RETURN（原版最后一次读它之后、
 		// xxa/zza 落地之前）按身体朝向重算，见 LocalPlayerBoardInputMixin 的 javadoc。
+		//
+		// ——— 单板刹车：输入整份清零（必须在越肩的判断之前）———
+		// 与双板同一个口径：反向侧压（左滑按 D / 右滑按 A）那一 tick 起，travel() 里的横向输入就不能再
+		// 把人往按键那一侧推 —— 否则每 tick 都被推回去，而 SkisClient#tickBrakeAfterTravel 是在 RETURN
+		// 用**travel 之后**的速度重判 isBrakingInput 的：速度一旦被推到按键那一侧，判定就翻成 false、
+		// 刹车斜坡被 forgetBrakeRamp 整段丢掉，0.95/tick 的比例衰减永远攒不起来（实测一 tick 就停）。
+		// 越肩视角下也要清：那条路的 modifyInput 只会按身体朝向重算方向，清成 0 之后仍是 0。
+		if (SnowboardControl.isBrakingInput(player, player.input == null ? null : player.input.keyPresses, true)) {
+			cir.setReturnValue(Vec2.ZERO);
+			return;
+		}
 		if (ShoulderSurfingCompat.isActive()) {
 			return;
 		}
