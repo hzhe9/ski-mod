@@ -67,13 +67,17 @@ public abstract class AlpineMotionPacketMixin {
 		if (self == null || packet.id() != self.getId()) {
 			return;
 		}
-		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+		if (!SkisMod.isSkiMotionActive(self)) {
 			return;
 		}
 		Vec3 vel = self.getDeltaMovement();
 		// 完整速度向量：刹车 / 保持段在 RETURN 里整份恢复，不用包里的任何分量。
 		skis$pendingVelocity = vel;
 		skis$pendingVel = true;
+		if (SnowboardControl.isSnowboard(self)) {
+			// 单板只记整份速度（刹车段用），不做下面双板那套「方向回正」的记录
+			return;
+		}
 		double sqr = vel.x * vel.x + vel.z * vel.z;
 		if (sqr <= 1.0E-6) {
 			return;
@@ -94,17 +98,23 @@ public abstract class AlpineMotionPacketMixin {
 		if (self == null || packet.id() != self.getId()) {
 			return;
 		}
-		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+		if (!SkisMod.isSkiMotionActive(self)) {
 			return;
 		}
+		boolean board = SnowboardControl.isSnowboard(self);
 		// 刹车 / 保持段：整份恢复包头那一刻的速度，不改写、不缩放、不换方向。
 		// 客户端权威下服务端发的移动包只是本机速度的回声，刹车期间应用它会把每 tick 的减速抹掉
 		// （净效果是被钉在某个速度上），所以这两段一律不用包里的值。
-		if (AlpineSkiControl.isBrakingInput(self, self.input.keyPresses)
-				|| AlpineSkiControl.isBrakeHolding(self)) {
+		boolean braking = board
+				? SnowboardControl.isBrakingInput(self, self.input.keyPresses, true)
+				: AlpineSkiControl.isBrakingInput(self, self.input.keyPresses);
+		if (braking || (!board && AlpineSkiControl.isBrakeHolding(self))) {
 			self.setDeltaMovement(skis$pendingVelocity);
 			skis$pendingDir = false;
 			return;
+		}
+		if (board) {
+			return;   // 单板不走双板那套「方向回正」，只拦刹车段的包
 		}
 		if (!skis$pendingDir) {
 			return;

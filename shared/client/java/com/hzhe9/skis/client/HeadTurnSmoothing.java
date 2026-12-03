@@ -20,8 +20,8 @@ import net.minecraft.util.Mth;
  *       120° 时，直接返回 {@code headModelOffset(视 yaw − 身体朝向)} —— <b>逐 tick 逐字等于旧值</b>，
  *       没有滞后、没有插值；平滑值也随手写成同一个数，不积累任何偏移。</li>
  *   <li><b>只有视角越过限位（夹生效）时才扭头</b>：{@code |折叠后的视角偏角| > 120°}（等价于「翻侧：
- *       +120 → −120」）时进入扭头状态，每 tick 朝目标走 {@link #HEAD_TURN_SWEEP_DEGREES_PER_TICK} 15°，
- *       残余 &lt; {@link #HEAD_TURN_SNAP_DEGREES} 1° 时吸附并退出（那 240° 的翻侧走 <b>240°、16 tick ≈ 0.8 s</b>）。</li>
+ *       +120 → −120」）时进入扭头状态，每 tick 朝目标走 {@link #HEAD_TURN_SWEEP_DEGREES_PER_TICK} 24°，
+ *       残余 &lt; {@link #HEAD_TURN_SNAP_DEGREES} 1° 时吸附并退出（那 240° 的翻侧走 <b>240°、10 tick ≈ 0.5 s</b>）。</li>
  * </ol>
  *
  * <p><b>绕过正前方，不从后脑绕</b>：翻侧那段用<b>不折圈的原差</b> {@code target − state.angle} 定步长方向。
@@ -40,10 +40,10 @@ import net.minecraft.util.Mth;
  */
 public final class HeadTurnSmoothing {
 	/**
-	 * 扭头时的角速度（度/tick）：15°/tick，翻侧那 <b>240°</b> 正好走 <b>16 tick（0.8 s）</b>。
+	 * 扭头时的角速度（度/tick）：24°/tick，翻侧那 <b>240°</b> 正好走 <b>10 tick（0.5 s）</b>。
 	 * 想更慢就调小（12°/tick ⇒ 20 tick），想更快就调大；只影响翻侧那一段，普通跟随不看它。
 	 */
-	public static final float HEAD_TURN_SWEEP_DEGREES_PER_TICK = 15.0F;
+	public static final float HEAD_TURN_SWEEP_DEGREES_PER_TICK = 24.0F;
 
 	/** 走到目标多远以内算「到了」（度）：吸附掉浮点残差并退出扭头状态，下一 tick 起恢复 1:1。 */
 	private static final float HEAD_TURN_SNAP_DEGREES = 1.0F;

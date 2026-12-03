@@ -139,7 +139,7 @@ public final class SkiGlide {
 	 * <p><b>客户端另有一张同语义的表</b>（{@code AlpineSkiControl.BRAKE_HOLD_CLIENT}）：
 	 * 26.2 玩家位置是客户端权威，这条刹车必须<b>两端各跑一遍</b>才压得住本机速度 ——
 	 * 客户端那一份见 {@code AlpineSkiControl#applyBrake}，由 {@code LocalPlayerJumpMixin} 的
-	 * {@code aiStep} HEAD 调用。两张表数值同源（{@code AlpineSkiControl.brakeStep() / brakeHoldTicks() /
+	 * {@code aiStep} HEAD 调用。两张表数值同源（{@code AlpineSkiControl.brakeDecay() / brakeHoldTicks() /
 	 * brakeStopSpeed()}），互不读取，不会「同一份剩余被减两次」。
 	 */
 	private static final IdMap<Integer> BRAKE_HOLD = new IdMap<>();
@@ -697,8 +697,8 @@ public final class SkiGlide {
 			}
 		}
 		Double decay = board
-				? applyMomentumSnowboard(player, id, motion, speed, keys, carving)
-				: applyMomentumSkis(player, id, motion, speed, momentum, keys);
+			? applyMomentumSnowboard(player, id, motion, speed, momentum, keys, carving)
+			: applyMomentumSkis(player, id, motion, speed, momentum, keys);
 		if (decay == null) {
 			return;                                             // 刹车那一 tick 已在分支里结算并返回
 		}
@@ -757,7 +757,7 @@ public final class SkiGlide {
 	 *                见那里的 A-3；这里不再重复调 {@link SnowboardControl#isCarving}，两处判定必须逐位一致）
 	 */
 	private static Double applyMomentumSnowboard(ServerPlayer player, Integer id, Vec3 motion, double speed,
-			Input keys, boolean carving) {
+				double momentum, Input keys, boolean carving) {
 		// ——— 单板 ———
 		double side = SnowboardControl.sideSign(keys);
 		// 正在转向（压着刃）时，反向侧压是「换刃转向」而不是刹车 ——
@@ -765,8 +765,10 @@ public final class SkiGlide {
 		// （实测 0.5 → 0.165，占 67%），而且动量被清掉后整段弯都回不到原来的速度。
 		if (side != 0.0D && !carving) {
 			// 分“同向 / 反向”两种按法：
-			//   反向（向左滑时按 D）＝刹车 —— 原版横移把人往右挪、速度自然抵消，
-			//   所以这里**不覆盖玩家速度、也不托动量**，只把动量对齐到当前实际速度（否则动量会托着旧速度，反着按等于白按）；
+			//   反向（向左滑时按 D / 向右滑时按 A）＝刹车 —— 每 tick ×SnowboardControl#brakeDecay()
+			//   （满速 0.55 走 20 tick ＝ 1.0 s，与双板同口径）；基准取**动量账本**而不是本 tick 读到的
+			//   speed —— travel 已把 speed 乘过方块摩擦 0.546，用它当基准会退化成乘性衰减
+			//   （旧实现就是这样：撤掉托底、让摩擦当刹车片，满速 0.27 s 就停，且不可调）。
 			//   同向（顺着滑行方向按）＝不与玩家作对，让动量**托住**已有速度 ——
 			//   否则下落加速攒出来的速度每 tick 被地面摩擦（约 ×0.55）吃掉，滑多长都只剩原版横向移动的基础速度
 			//   （症状就是：一直按住 A / D 下坡，速度叠加触发不了，一直是基础速度滑动）。
@@ -775,7 +777,18 @@ public final class SkiGlide {
 					? 0.0D
 					: horizontal.normalize().dot(SnowboardControl.sideLocked(id, player.getYRot(), 1.0D, false));
 			if (along * side <= 0.0D) {
-				MOMENTUM.put(id, speed);
+				double braked = momentum * SnowboardControl.brakeDecay();
+				if (braked < SkiGlide.MOMENTUM_MIN) {
+					MOMENTUM.remove(id);
+					braked = 0.0D;
+				} else {
+					MOMENTUM.put(id, braked);
+				}
+				if (speed > 1.0E-6D) {
+					double keep = braked / speed;
+					player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+					player.hurtMarked = true;
+				}
 				return null;
 			}
 		}
@@ -810,12 +823,12 @@ public final class SkiGlide {
 		// 没有旧写法「点积不到 0.3 就完全不减速」的空档 —— 那是用户实测的「按住 S 前一段不减速」。
 		boolean braking = AlpineSkiControl.isBrakingInput(player, keys);
 		if (braking) {
-			// 线性减速：每 tick 固定减掉 brakeStep（格/tick），方向**不翻**（只按比例缩），y 分量不动。
-			// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
+			// 按比例减速（每 tick ×BRAKE_DECAY），方向**不翻**（只按比例缩），y 分量不动。
+			// 基准取 max(动量账本, 本 tick 速度)：speed 已乘过一次摩擦，单用它会让服务端这份比客户端快一倍。
 			// <b>客户端另有一份同数值的刹车</b>（{@code AlpineSkiControl#applyBrake}，本机玩家、
 			// {@code LocalPlayer#aiStep} HEAD）：26.2 是客户端权威，这一份是给其他玩家看 + 管动量账本的，
 			// 光靠它压不住本机速度。两边数值一律取 AlpineSkiControl 的 getter，不许在这里写字面量。
-			double braked = Math.max(0.0D, speed - AlpineSkiControl.brakeStep());
+			double braked = Math.max(speed, momentum) * AlpineSkiControl.brakeDecay();
 			if (speed > 1.0E-6D) {
 				double keep = braked / speed;
 				player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);

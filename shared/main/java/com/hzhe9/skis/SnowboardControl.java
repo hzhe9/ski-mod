@@ -917,6 +917,52 @@ public final class SnowboardControl {
 		return MOMENTUM_DECAY;
 	}
 
+	/**
+	 * <b>单板刹车：每 tick 保留的速度比例</b>（<b>0.95</b> ＝ 每 tick 掉 5%，满速约 73 tick ＝ 3.65 s 落到 0.02）。
+	 *
+	 * <p>与双板同一个口径（{@code AlpineSkiControl#BRAKE_DECAY}）：<b>按比例</b>而不是线性减量 ——
+	 * 线性减量的刹停时间跟初速成正比，低速时一两 tick 就归零（用户实测「0.3 秒就停」）；
+	 * 比例衰减与初速无关，0.85 与 0.44 都在 20 tick 左右停住。
+	 * 刹车动作 ＝ <b>反向侧压</b>：左滑时按 D、右滑时按 A（判据见 {@link #isBrakingInput}）。
+	 *
+	 * <p>旧实现是「撤掉动量托底、让原版方块摩擦（0.546/tick）当刹车片」：满速 5.5 tick（0.27 s）就停，
+	 * 而且这个速度不可调（摩擦值埋在原版 {@code travel} 里）。现在由本常量决定，写入点在 travel 之后。
+	 */
+	private static final double BRAKE_DECAY = 0.95D;
+
+	/** 单板：刹车时每 tick 保留的速度比例（见 {@link #BRAKE_DECAY}）。 */
+	public static double brakeDecay() {
+		return BRAKE_DECAY;
+	}
+
+	/**
+	 * 这一 tick 是不是在<b>反向侧压刹车</b>：有 A / D 输入，且速度方向落在<b>按键那一侧的反面</b>
+	 * （左滑按 D / 右滑按 A）；压着 W / S 的换刃算转向，不算刹车。
+	 *
+	 * <p>与 {@code SkiGlide#applyMomentumSnowboard} 的刹车分支同一套判据（那边用动量账本结算，
+	 * 这边给客户端 travel 之后的斜坡接管用）。
+	 */
+	public static boolean isBrakingInput(Entity entity, Input input, boolean clientSide) {
+		if (entity == null) {
+			return false;
+		}
+		double side = sideSign(input);
+		if (side == 0.0D) {
+			return false;
+		}
+		Vec3 motion = entity.getDeltaMovement();
+		double speed = motion.horizontalDistance();
+		if (speed < 1.0E-6D) {
+			return false;
+		}
+		if (isCarving(entity.getId(), input, speed)) {
+			return false;
+		}
+		Vec3 left = sideLocked(entity.getId(), entity.getYRot(), 1.0D, clientSide);
+		double along = (motion.x * left.x + motion.z * left.z) / speed;
+		return along * side < 0.0D;
+	}
+
 	/** 单板：<b>转向期间</b>的动量衰减（{@code 1.0} ＝ 转向零损失，见 {@link #CARVE_MOMENTUM_DECAY}）。 */
 	public static double carveMomentumDecay() {
 		return CARVE_MOMENTUM_DECAY;

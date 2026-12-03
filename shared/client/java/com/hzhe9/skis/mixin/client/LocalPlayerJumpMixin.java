@@ -59,7 +59,7 @@ public abstract class LocalPlayerJumpMixin {
 	}
 
 	/**
-	 * <b>双板刹车：位移之后的线性斜坡接管</b>（{@link SkisClient#tickBrakeAfterTravel}）。
+	 * <b>刹车：位移之后的线性斜坡接管</b>（{@link SkisClient#tickBrakeAfterTravel}，双板 S / W、单板反向 A / D）。
 	 *
 	 * <p><b>必须在 {@code travel()} 之后</b>：原版 {@code travel()} 每 tick 先按 WASD 推一把、再按地面摩擦
 	 * 吃掉约 45% 速度，写在 HEAD（{@code applyBrake} 那一份）的速度同一 tick 就被碾过。
@@ -69,8 +69,8 @@ public abstract class LocalPlayerJumpMixin {
 	@Inject(method = "aiStep", at = @At("RETURN"))
 	private void skis$brakeRampAfterTravel(CallbackInfo ci) {
 		LocalPlayer self = (LocalPlayer) (Object) this;
-		// 只本机、只双板（单板的刹车走 SnowboardControl，不碰）
-		if (!SnowboardControl.isSnowboard(self) && SkisMod.isSkiMotionActive(self)) {
+		// 只本机；两块板都走这一条（单板的反向 A / D 刹车就在里面）
+		if (SkisMod.isSkiMotionActive(self)) {
 			SkisClient.tickBrakeAfterTravel(self);
 		}
 	}

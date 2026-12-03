@@ -245,8 +245,8 @@ public class SkisClient {
 				//
 				// <b>唯一的例外是「翻侧」</b>：视角扫过正背后时头模型的目标从 +120 翻到 −120（差 240°），
 				// 旧写法一 tick 之内就横穿过去（看上去是头一下从左甩到右）。交给 HeadTurnSmoothing：没翻侧时
-				// 它逐字返回 headModelOffset(...)（1:1、没有滞后），需要翻侧时按 15°/tick <b>绕过正前方</b>
-				// （240° ⇒ 16 tick ≈ 0.8 s）—— 从后脑那一侧抄 120° 短弧现实里脖子做不到。
+				// 它逐字返回 headModelOffset(...)（1:1、没有滞后），需要翻侧时按 24°/tick <b>绕过正前方</b>
+				// （240° ⇒ 10 tick ≈ 0.5 s）—— 从后脑那一侧抄 120° 短弧现实里脖子做不到。
 				// 它返回的值本来就在 ±120° 内，这里 wrapDegrees 只是无害兜底。
 				// 骑乘 / 睡觉时整段不写，把这几个语义留给原版（睡眠的 yHeadRot 由原版管）。
 				player.setYHeadRot(yaw + Mth.wrapDegrees(
@@ -374,7 +374,7 @@ public class SkisClient {
 	}
 
 	/**
-	 * <b>双板刹车：在 {@code travel()} 之后接管速度</b>（线性斜坡）。
+	 * <b>刹车斜坡：在 {@code travel()} 之后接管速度</b>（双板 S / W、单板反向 A / D 共用这条）。
 	 *
 	 * <p>为什么必须在位移之后：26.2 本机玩家是客户端权威，原版 {@code travel()} 每 tick
 	 * 会按输入推一把、再按地面摩擦吃掉约 45% 速度；写在 HEAD（travel 之前）的值
@@ -382,8 +382,10 @@ public class SkisClient {
 	 * {@code ClientInputMixin} 里整份清零，速度在 {@code aiStep} 的 RETURN 直接写。
 	 *
 	 * <p>算法：记下按下那一刻的水平单位方向与 S₀，第 n 个刹车 tick 写
-	 * {@code S_n = max(0, S₀ − BRAKE_STEP×n)}，方向固定为按下那一刻的单位向量、{@code y} 不动；
-	 * S 归 0 后交给 {@link AlpineSkiControl#startBrakeHold}（保持段由 {@code applyBrake} 现有机制接管）。
+	 * {@code S_n = S₀ × 比例^n}，方向固定为按下那一刻的单位向量、{@code y} 不动；
+	 * 比例按板取（{@link AlpineSkiControl#brakeDecay()} / {@link SnowboardControl#brakeDecay()}，都是 0.95，
+	 * 满速约 73 tick ＝ 3.65 s 落到 0.02）。S 归 0 后：双板交给 {@link AlpineSkiControl#startBrakeHold}
+	 * （保持段锁 0），单板直接放掉（速度为 0，{@code isBrakingInput} 自然失效）。
 	 * 没在刹（松手）就只清状态、<b>不写速度</b> —— 松手就保持当前值。
 	 */
 	public static void tickBrakeAfterTravel(LocalPlayer self) {
@@ -391,18 +393,22 @@ public class SkisClient {
 			return;
 		}
 		int id = self.getId();
-		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+		if (!SkisMod.isSkiMotionActive(self)) {
 			forgetBrakeRamp(id);
 			return;
 		}
-		// 与 applyBrake（aiStep HEAD）的分工：它负责保持段与「什么都不做」；一旦它已经把速度写成 0 /
-		// 进入保持段，这一份就不能再写 —— 否则两边互相抵消。
-		if (AlpineSkiControl.isBrakeHolding(self)) {
+		boolean board = SnowboardControl.isSnowboard(self);
+		// 与 applyBrake（aiStep HEAD）的分工：双板保持段由它负责；一旦它已经把速度写成 0 /
+		// 进入保持段，这一份就不能再写 —— 否则两边互相抵消。单板没有保持段。
+		if (!board && AlpineSkiControl.isBrakeHolding(self)) {
 			forgetBrakeRamp(id);
 			return;
 		}
 		Vec3 motion = self.getDeltaMovement();
-		if (!AlpineSkiControl.isBrakingInput(self, self.input.keyPresses)) {
+		boolean braking = board
+				? SnowboardControl.isBrakingInput(self, self.input.keyPresses, true)
+				: AlpineSkiControl.isBrakingInput(self, self.input.keyPresses);
+		if (!braking) {
 			// 没在刹：只清状态，不写速度（松手就停在当前这个值）
 			forgetBrakeRamp(id);
 			return;
@@ -422,15 +428,22 @@ public class SkisClient {
 			s0 = BRAKE_RAMP_SPEED.getOrDefault(id, 0.0D);
 			n = BRAKE_RAMP_TICKS.getOrDefault(id, 0) + 1;
 		}
-		double speed = Math.max(0.0D, s0 - AlpineSkiControl.brakeStep() * n);
+		double step = board ? SnowboardControl.brakeDecay() : AlpineSkiControl.brakeDecay();
+		double speed = s0 * Math.pow(step, n);
+		if (speed <= AlpineSkiControl.brakeStopSpeed()) {
+			// 比例衰减永远到不了精确 0，低于「已经停下」的门槛就截成 0（否则会无限拖一条尾巴）
+			speed = 0.0D;
+		}
 		BRAKE_RAMP_TICKS.put(id, n);
 		// 方向固定为按下那一刻的水平单位向量，y 分量原样不动
 		self.setDeltaMovement(dir.x * speed, motion.y, dir.z * speed);
 		if (speed <= 0.0D) {
-			// 到 0：保持段交给 applyBrake；斜坡状态同步丢掉 ——
+			// 到 0：双板的保持段交给 applyBrake；斜坡状态同步丢掉 ——
 			// 保持段结束后不能拿过期的 S₀ / n 再刹一遍（那会直接又进保持段、锁死）
 			forgetBrakeRamp(id);
-			AlpineSkiControl.startBrakeHold(self);
+			if (!board) {
+				AlpineSkiControl.startBrakeHold(self);
+			}
 		}
 	}
 
