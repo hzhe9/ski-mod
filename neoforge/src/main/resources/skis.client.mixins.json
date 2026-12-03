@@ -19,7 +19,8 @@
 		"SkiHeadLimitMixin",
 		"LocalPlayerJumpMixin",
 		"LocalPlayerBoardInputMixin",
-		"AlpineMotionPacketMixin"
+		"AlpineMotionPacketMixin",
+		"SkiHoverNameMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
