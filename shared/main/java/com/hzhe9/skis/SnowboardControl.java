@@ -950,7 +950,8 @@ public final class SnowboardControl {
 		}
 		// 细雪里不接管刹车：原版在细雪里就是「陷进去 + 减速」，接管了会把移动输入整份清零
 		// （{@code ClientInputMixin}），人反而卡在雪里动不了。
-		if (entity.isInPowderSnow) {
+		// 判据是 {@link SkiGlide#isInPowderSnow}（方块扫描 + 原版标志）：踩在雪面上时原版标志是 false。
+		if (SkiGlide.isInPowderSnow(entity)) {
 			return false;
 		}
 		double side = sideSign(input);
