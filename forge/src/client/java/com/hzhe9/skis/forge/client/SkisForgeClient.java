@@ -26,7 +26,7 @@ import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.extensions.common.IClientItemExtensions;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModLoadingContext;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 
@@ -48,6 +48,25 @@ public final class SkisForgeClient {
 	private static final Map<Item, BoardArmorModel> MODELS = new ConcurrentHashMap<>();
 
 	private SkisForgeClient() {
+	}
+
+	/**
+	 * <b>模组列表里的「Config」按钮</b>：Forge 自带的扩展点，不需要 ModMenu。
+	 *
+	 * <p><b>为什么不用 {@code ModLoadingContext.get()}</b>：它是个 ThreadLocal，只有「正在构造某个模组」
+	 * 的那条线程上 activeContainer 才是 skis；取不到就退回 <b>minecraft</b> 那个容器 ——
+	 * 在客户端 setup 里那样注册，扩展点会挂到 minecraft 上，skis 那行的按钮根本不会出现。
+	 * 这里直接拿 skis 自己的 {@code ModContainer} 注册，与线程 / 时机都无关。
+	 *
+	 * <p>本类只在物理客户端被引用（{@code @Mod.EventBusSubscriber(value = Dist.CLIENT)}），
+	 * 专用服务端不会加载它，所以这里出现的客户端类型（{@code ConfigScreenHandler}、
+	 * {@code SkisConfigScreen}）在服务端不是问题。
+	 */
+	private static void registerConfigScreen() {
+		ModList.get().getModContainerById(Constants.MOD_ID).ifPresent(container ->
+				container.registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
+						() -> new ConfigScreenHandler.ConfigScreenFactory(
+								(mc, parent) -> new SkisConfigScreen(parent))));
 	}
 
 	/** 物品构造里调（只在物理客户端）：给它挂一个 {@link IClientItemExtensions}。 */
@@ -72,15 +91,9 @@ public final class SkisForgeClient {
 	public static final class ModBus {
 		@SubscribeEvent
 		public static void clientSetup(FMLClientSetupEvent event) {
+			// 「Mods → skis → Config」按钮：扩展点要在玩家打开模组列表之前就挂上
+			registerConfigScreen();
 			event.enqueueWork(() -> {
-				// <b>模组列表里的「Config」按钮</b>：Forge 自带的扩展点，不需要 ModMenu。
-				// 「Mods」列表里点到 skis 那一行时按钮才可用，点开就是共享的那一页设置界面。
-				// 只在客户端注册（本类整个挂在 Dist.CLIENT 的 MOD 总线上），专用服务端不会走到这里。
-				ModLoadingContext.get().registerExtensionPoint(
-						ConfigScreenHandler.ConfigScreenFactory.class,
-						() -> new ConfigScreenHandler.ConfigScreenFactory(
-								(mc, parent) -> new SkisConfigScreen(parent)));
-
 				SkiPlatforms.setClientLink(new SkiPlatforms.ClientLink() {
 					@Override
 					public void send(ResourceLocation channel, FriendlyByteBuf buf) {
