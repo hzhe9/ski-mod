@@ -1,6 +1,7 @@
 package com.hzhe9.skis.mixin.client;
 
 import com.hzhe9.skis.AlpineSkiControl;
+import com.hzhe9.skis.SkiGlide;
 import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SnowboardControl;
 import com.hzhe9.skis.client.ShoulderSurfingCompat;
@@ -58,6 +59,13 @@ public abstract class ClientInputMixin {
 		// 没穿板 / 创造飞行：滑板不改输入，原版 move vector 原样交回。
 		// 创造飞行必须走这一条 —— 单板会把 W / S 清零、双板会把 A / D 清零，飞行时那就是「WASD 全废」。
 		if (!SkisMod.isSkiMotionActive(player)) {
+			return;
+		}
+		// 细雪里整段交还原版：不改输入（不清 W / S、不清 A / D，也不为刹车清零）——
+		// 人应该像原版一样在细雪里挪动 / 被减速。判据是 SkiGlide#isInPowderSnow（方块扫描）：
+		// 踩在雪面上时原版 isInPowderSnow 是 false，只用它会漏掉。只认 powder_snow 方块，
+		// 普通雪块 / 雪层上的滑行输入一点都不变。
+		if (SkiGlide.isInPowderSnow(player)) {
 			return;
 		}
 		if (!SnowboardControl.isSnowboard(player)) {
