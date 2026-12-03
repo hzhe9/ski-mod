@@ -127,6 +127,15 @@ public abstract class ClientInputMixin {
 		if (ShoulderSurfingCompat.isActive()) {
 			return;
 		}
+		// ——— 单板刹车（反向侧压）：输入整份清零，与双板同一口径 ———
+		// 不清零的话原版 travel 每 tick 会按「反向的侧移输入」把人往反方向推，同一 tick 就把
+		// SkisClient#tickBrakeAfterTravel 写的比例衰减速度碾到底 —— 这正是「一 tick 就停」的来源
+		// （双板那边同一处境在下面清零，所以双板是缓停）。清零之后速度只由那条斜坡写。
+		if (SnowboardControl.isBrakingInput(player, SkisClient.keysOf(player), true)) {
+			input.leftImpulse = 0.0F;
+			input.forwardImpulse = 0.0F;
+			return;
+		}
 		if (moveX == 0.0F) {
 			// 前后（以及没按方向键）一律不动
 			input.leftImpulse = 0.0F;
