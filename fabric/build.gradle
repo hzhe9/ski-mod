@@ -12,6 +12,14 @@ buildscript {
 
 apply plugin: 'fabric-loom'
 
+repositories {
+	// Mod Menu：Maven 只在这里用来解析编译期接口（modCompileOnly）。
+	maven {
+		name = 'TerraformersMC'
+		url = 'https://maven.terraformersmc.com/releases'
+	}
+}
+
 loom {
 	splitEnvironmentSourceSets()
 
@@ -46,6 +54,10 @@ dependencies {
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 	// Loom 1.10 不会自动把 mixin 放进编译类路径（1.20.1 时代）
 	modImplementation "net.fabricmc:sponge-mixin:0.17.4+mixin.0.8.7"
+
+	// Mod Menu（1.20.1 对应 7.x）：只在编译期要它的 ModMenuApi 接口，运行期由玩家装的 Mod Menu
+	// 提供并调我们的 entrypoint —— 没装时那个入口类根本不会被加载，所以不需要硬依赖。
+	modCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 }
 
 version = "${project.mod_version}-${project.minecraft_version}-fabric"

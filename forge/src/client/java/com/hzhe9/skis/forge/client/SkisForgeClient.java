@@ -3,6 +3,7 @@ package com.hzhe9.skis.forge.client;
 import com.hzhe9.skis.Constants;
 import com.hzhe9.skis.client.BoardArmorRenderer;
 import com.hzhe9.skis.client.SkisClient;
+import com.hzhe9.skis.client.SkisConfigScreen;
 import com.hzhe9.skis.forge.SkisNetwork;
 import com.hzhe9.skis.platform.SkiPlatforms;
 
@@ -19,11 +20,13 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.ConfigScreenHandler;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.extensions.common.IClientItemExtensions;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 
@@ -70,6 +73,14 @@ public final class SkisForgeClient {
 		@SubscribeEvent
 		public static void clientSetup(FMLClientSetupEvent event) {
 			event.enqueueWork(() -> {
+				// <b>模组列表里的「Config」按钮</b>：Forge 自带的扩展点，不需要 ModMenu。
+				// 「Mods」列表里点到 skis 那一行时按钮才可用，点开就是共享的那一页设置界面。
+				// 只在客户端注册（本类整个挂在 Dist.CLIENT 的 MOD 总线上），专用服务端不会走到这里。
+				ModLoadingContext.get().registerExtensionPoint(
+						ConfigScreenHandler.ConfigScreenFactory.class,
+						() -> new ConfigScreenHandler.ConfigScreenFactory(
+								(mc, parent) -> new SkisConfigScreen(parent)));
+
 				SkiPlatforms.setClientLink(new SkiPlatforms.ClientLink() {
 					@Override
 					public void send(ResourceLocation channel, FriendlyByteBuf buf) {

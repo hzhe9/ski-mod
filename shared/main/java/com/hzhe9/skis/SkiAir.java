@@ -718,9 +718,15 @@ public final class SkiAir {
 		}
 		boolean clean = isCleanLanding(angleDegrees, tuning);
 		if (clean) {
-			// 净落：这一趟真的翻过就奖励一次瞬间加速（用户 2026-11-24），其余什么都不做
+			// 净落：这一趟真的翻过就奖励一次瞬间加速（用户 2026-11-24）；
+			// flipReward 关掉时 boostFlipLanding 自己按「不做」处理
 			boostFlipLanding(player, angleDegrees, tuning);
 			return true;
+		}
+		if (!com.hzhe9.skis.config.SkisConfig.flipPenalty()) {
+			// 惩罚开关关掉：摔倒判定照旧（这一趟不算净落、不给奖励），但整段惩罚不结算 ——
+			// 不降速、不扣血、也不进那 20 tick 的失控；落地角度由客户端那边自己归零。
+			return false;
 		}
 		AirState state = state(player);
 		state.stunTicks = tuning.crashStunTicks();
@@ -764,8 +770,8 @@ public final class SkiAir {
 	 */
 	private static void boostFlipLanding(ServerPlayer player, double angleDegrees, Tuning tuning) {
 		double multiplier = tuning.flipLandingBoostMultiplier();
-		if (!(multiplier > 1.0D)) {
-			return;   // 关闭（含 NaN）：什么都不做
+		if (!(multiplier > 1.0D) || !com.hzhe9.skis.config.SkisConfig.flipReward()) {
+			return;   // 关闭（含 NaN）/ 配置里关掉「空翻成功奖励」：什么都不做
 		}
 		if (Math.abs(uprightOffsetDegrees(angleDegrees)) < 1.0E-9D) {
 			return;   // 这一趟没开过翻：不奖励

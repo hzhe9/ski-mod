@@ -19,4 +19,16 @@ public interface SkiPlatform {
 
 	/** 当前是不是「物理客户端」（专用服务端为 false；客户端 mixin 配置靠它整份跳过）。 */
 	boolean isPhysicalClient();
+
+	/**
+	 * <b>加载器的 config 目录</b>（Fabric {@code FabricLoader#getConfigDir()}、Forge {@code FMLPaths.CONFIGDIR}）：
+	 * 配置文件 {@code config/skis.json}（{@code com.hzhe9.skis.config.SkisConfig}）就落在这里。
+	 * 共享代码不认识这两个加载器的类型，所以路径也从这个出口拿。
+	 *
+	 * <p>默认实现是相对路径 {@code config}（只在没有加载器实现时兜底，不该被用到 ——
+	 * 两个加载器都各自覆写了它）。
+	 */
+	default java.nio.file.Path configDir() {
+		return java.nio.file.Paths.get("config");
+	}
 }

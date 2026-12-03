@@ -14,6 +14,11 @@
   "item.skis.snowboard.brushed": "Brushed Snowboard",
   "item.skis.snowboard.neon": "Neon Snowboard",
   "item.skis.snowboard.leopard": "Leopard Snowboard",
+  "skis.config.view_follows_steering": "View follows steering",
+  "skis.config.flip_reward": "Flip landing reward",
+  "skis.config.flip_penalty": "Flip crash penalty",
+  "skis.config.on": "ON",
+  "skis.config.off": "OFF",
   "itemGroup.skis": "Ski Gear",
   "message.skis.no_riding": "You can't ride while wearing skis"
 }
