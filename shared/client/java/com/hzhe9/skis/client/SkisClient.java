@@ -8,6 +8,7 @@ import com.hzhe9.skis.SnowboardAxis;
 import com.hzhe9.skis.AlpineSkiControl;
 import com.hzhe9.skis.SnowboardControl;
 import com.hzhe9.skis.SwingHooks;
+import com.hzhe9.skis.config.SkisConfig;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
@@ -151,8 +152,10 @@ public class SkisClient {
 	 * 每个玩家这一 tick 的运动结算（远端玩家只写朝向、不写速度）。
 	 */
 	private static void tickMotion(Minecraft client, LocalPlayer self) {
-		// 双板：A / D 转**身体**（AlpineSkiControl.BODY_YAW）**并带着视角一起转**（SkiViewSmoothing.noteBodyInputTurn
-		// → 按帧写 yaw，同速同向）；W 时身体再朝视角追 4.8°/tick（这一份视角不跟）。
+		// 两块板的「按 A / D 转向」都会带着视角一起转（{@link SkiViewSmoothing#noteBodyInputTurn}
+		// → 按帧写 yaw，同速同向）：双板是 turnBody 的写入量，单板是 applyCarve 的本 tick 转角。
+		// 这一份是否生效受 {@code config/skis.json} 的 {@code viewFollowsSteering}（默认开）控制；
+		// 双板按 W 时身体再朝视角追 4.8°/tick（这一份视角不跟）。
 		// 视角本身仍由鼠标管、**不限位**（与单板同一套，client/SkiViewSmoothing 的单一 headOffset 状态；原 client/SkiSteering 已删）。
 		for (Player player : client.level.players()) {
 			tickPlayerMotion(player, self);
@@ -200,7 +203,8 @@ public class SkisClient {
 			// ——— 单板：carve（前倾 + 横移 → 身体朝向持续转），与服务端同一套规则 ———
 			// 客户端这一端一律传 true：写 / 读客户端那张表（服务端写它自己那张，见 SnowboardControl#table）。
 			SnowboardControl.ensureLocked(player.getId(), player.getYRot(), true);
-			SnowboardControl.applyCarve(player, keys, player.getDeltaMovement().horizontalDistance());
+			// 本 tick carve 让身体转过的角度：视角跟随转向要用它（下面 noteBodyInputTurn）
+			float carveTurn = SnowboardControl.applyCarve(player, keys, player.getDeltaMovement().horizontalDistance());
 			// 速度方向朝板轴限幅回正 —— 只对本机玩家跑：位置是**客户端权威**，本机速度才是
 			// 真正用于位移的那个；服务端那份写入要算出误差才发 SetEntityMotion，客户端撞墙
 			// 把方向裁歪时服务端没有误差、不发包，所以这里必须自己再掰一次（同一份实现）。
@@ -209,6 +213,13 @@ public class SkisClient {
 				SnowboardControl.alignCarveHeading(player, keys);
 			}
 			yaw = SnowboardControl.bodyYaw(player.getId(), player.getYRot(), true);
+			// <b>视角跟随转向（单板）</b>：carve 这一 tick 让身体转了多少，视角就跟着转多少
+			// （与双板 A / D 同一口径 —— 都由 {@code SkiViewSmoothing} 按帧把 yRot 同量转过去）。
+			// 受 {@code config/skis.json} 的 {@code viewFollowsSteering} 控制，默认开；
+			// 关掉时身体照转、视角只归鼠标（第三人称不限位、第一人称 ±120° 的限位与它无关）。
+			if (player == self && SkisConfig.viewFollowsSteering()) {
+				SkiViewSmoothing.noteBodyInputTurn(carveTurn);
+			}
 			// 板轴只有本机一份权威：把这个锁定值发给服务端（板轴包，覆盖式）。
 			// 不发的话两端各积分各的，会以 2–4°/tick 分叉成一个永不自愈的固定夹角（见 SnowboardAxis 的 javadoc）。
 			if (player == self) {
@@ -223,7 +234,10 @@ public class SkisClient {
 			AlpineSkiControl.ensureLocked(player.getId(), player.getYRot(), true);
 			float bodyBefore = AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true);
 			AlpineSkiControl.turnBody(player.getId(), player.getYRot(), SnowboardControl.sideSign(keys), true);
-			if (player == self) {
+			if (player == self && SkisConfig.viewFollowsSteering()) {
+				// 「视角跟随转向」开关（config/skis.json，默认开）：关掉时**不**把这一份转角记给视角 ——
+				// 身体照转（A / D 的转向手感不变），视角留在世界坐标里不动、只听鼠标。
+				// 第三人称不限位、第一人称 ±120° 的限位逻辑与这个开关无关，照旧生效。
 				SkiViewSmoothing.noteBodyInputTurn(Mth.wrapDegrees(
 						AlpineSkiControl.bodyYaw(player.getId(), player.getYRot(), true) - bodyBefore));
 			}
