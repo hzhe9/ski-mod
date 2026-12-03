@@ -443,6 +443,8 @@ public final class SkiGlide {
 	 * {@link AlpineSkiControl#maxSpeed()}（0.85），所以快滑贴地更沉、慢滑不砸。</li>
 	 * <li><b>腾空</b>（跳跃 / 坠落）：各板自己的 {@code AIR_GRAVITY_MULTIPLIER}（两板 <b>0.95</b> = 0.076 格/tick²），
 	 * 比原版轻一点 —— 空中飘一点、滞空更长。</li>
+	 * <li><b>细雪</b>（{@code player.isInPowderSnow}）：<b>原版重力</b>（倍数 1.0）—— 陷进细雪是原版行为，
+	 * 穿板那两档都不该作用在它上面。</li>
 	 * </ul>
 	 *
 	 * <p><b>只在值真的变了的时候写</b>（换档 / 换板 / 速度变化超过 {@link #GRAVITY_WRITE_EPSILON}）：
@@ -464,9 +466,13 @@ public final class SkiGlide {
 		boolean board = SnowboardControl.isSnowboard(player);
 		boolean grounded = player.onGround();
 		// 贴地 → 随水平速度线性爬升的倍数（两板共用一条基准）；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.95）
-		double multiplier = grounded
-				? groundGravityMultiplier(player.getDeltaMovement().horizontalDistance())
-				: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier());
+		// 细雪 → 原版重力（倍数 1.0）：穿板那套「贴地更沉 / 空中更轻」都不该作用在细雪上，
+		// 否则要么沉得更快、要么飘在雪面上，都不是原版「陷进去」的手感。
+		double multiplier = player.isInPowderSnow
+				? 1.0D
+				: (grounded
+						? groundGravityMultiplier(player.getDeltaMovement().horizontalDistance())
+						: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier()));
 		double value = Attributes.GRAVITY.value().getDefaultValue() * multiplier;
 		Double applied = APPLIED_GRAVITY.get(player.getId());
 		if (applied != null && Math.abs(applied - value) <= GRAVITY_WRITE_EPSILON) {
@@ -662,6 +668,15 @@ public final class SkiGlide {
 		Integer id = player.getId();
 		Vec3 motion = player.getDeltaMovement();
 		double speed = motion.horizontalDistance();
+
+		// 细雪：动量账本整段停用。托底（下面 momentum = max(momentum, speed) 再按旧动量补速度）
+		// 会把原版「陷进细雪、每 tick ×0.9 减速」的效果抵消掉；刹车保持段也不该在细雪里锁 0。
+		// 这里的账本直接丢掉，离开细雪后从当前速度重新攒。
+		if (player.isInPowderSnow) {
+			MOMENTUM.remove(id);
+			BRAKE_HOLD.remove(id);
+			return;
+		}
 
 		// 撞墙累计（两板共用这条物理骨架）：撞一下 +1、不撞清零。
 		// 单 tick 就砍半会把「坡面上蹭一下」当成撞墙 —— 起弯时速度被清零一半，整段弯再也回不来。
@@ -965,6 +980,11 @@ public final class SkiGlide {
 	 * 「离雪面多近」现在是同一个测量出来的两个阈值，不会再出现一处说踩在雪上、另一处说离地很远。
 	 */
 	public static boolean isOnSnow(Entity entity) {
+		// 细雪不算「滑在雪面上」：贴着细雪那 0.9 格高的外形量出来的「雪面距离」不能当踩雪，
+		// 否则穿板站在细雪里还会吃到雪面推进 / 落地判定（原版在细雪里是陷进去、被减速）。
+		if (entity.isInPowderSnow) {
+			return false;
+		}
 		return scanGround(entity).snowGap() <= SNOW_TOUCH_GAP;
 	}
 
@@ -1093,6 +1113,7 @@ public final class SkiGlide {
 	 *
 	 * <p>判据（按顺序）：
 	 * <ol>
+	 *   <li>{@code entity.isInPowderSnow} → <b>不能</b>（细雪里按原版：陷进去、被减速，不做任何贴地对齐）；</li>
 	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
 	 *   <li>否则：{@link GroundScan#terrainGap()}（{@link #scanGround} 量出来的<b>任意地表</b>距离，
 	 *       中心列 + 3×3 邻列里最高的那个顶面）≤ {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）
@@ -1109,6 +1130,12 @@ public final class SkiGlide {
 	 * 与滑行音 / 扬雪的区别只在<b>阈值</b>与<b>要不要只认雪</b>，测量本身是同一份数据。
 	 */
 	public static boolean isNearGroundForSpeed(Entity entity) {
+		// 细雪：整段让位给原版 —— 细雪里没有「贴地滑行」，那层雪面不是地面。
+		// 这里一票否决，单板 alignCarveHeading / applyCarve 与双板 canAlignOnGround 全部跟着失效
+		// （它们只认这一个判据，不另写第二份），连 NEAR_GROUND_RANGE 那条 1.5 格容差也一并绕开。
+		if (entity.isInPowderSnow) {
+			return false;
+		}
 		if (entity.onGround()) {
 			return true;
 		}
