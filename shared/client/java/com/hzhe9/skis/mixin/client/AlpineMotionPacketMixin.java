@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * <b>双板：收到速度包时保留客户端自己的水平方向，只采用包里的速度大小与 y。</b>
+ * <b>收到速度包时保留客户端自己的水平方向（双板）或整份速度（刹车段，两块板）。</b>
  *
  * <p>为什么必须这样做：{@code ClientboundSetEntityMotionPacket} 是服务端 {@code hurtMarked} 触发的
  * <b>整份速度覆盖</b>（{@code Entity#lerpMotion}）。服务端手里那份双板速度方向会长期不前进（恒定在某个角度），
@@ -46,18 +46,29 @@ public abstract class AlpineMotionPacketMixin {
 	/** 是否有一个已记录、等待 RETURN 消费的方向。 */
 	@Unique
 	private static boolean skis$pendingDir;
+	/** 包头那一刻的完整速度向量（刹车段整份恢复用，单板 / 双板共用）。 */
+	@Unique
+	private static Vec3 skis$pendingVelocity = Vec3.ZERO;
+	@Unique
+	private static boolean skis$pendingVel;
 
 	@Inject(method = "handleSetEntityMotion", at = @At("HEAD"))
 	private void skis$captureLocalHeading(ClientboundSetEntityMotionPacket packet, CallbackInfo ci) {
 		skis$pendingDir = false;
+		skis$pendingVel = false;
 		LocalPlayer self = Minecraft.getInstance().player;
 		if (self == null || packet.getId() != self.getId()) {
 			return;
 		}
-		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+		if (!SkisMod.isSkiMotionActive(self)) {
 			return;
 		}
 		Vec3 vel = self.getDeltaMovement();
+		skis$pendingVelocity = vel;
+		skis$pendingVel = true;
+		if (SnowboardControl.isSnowboard(self)) {
+			return;   // 单板只记整份速度（刹车段用），不做双板那套方向记录
+		}
 		double sqr = vel.x * vel.x + vel.z * vel.z;
 		if (sqr <= 1.0E-6) {
 			return;
@@ -70,17 +81,36 @@ public abstract class AlpineMotionPacketMixin {
 
 	@Inject(method = "handleSetEntityMotion", at = @At("RETURN"))
 	private void skis$restoreLocalHeading(ClientboundSetEntityMotionPacket packet, CallbackInfo ci) {
-		if (!skis$pendingDir) {
+		if (!skis$pendingVel) {
 			return;
 		}
-		skis$pendingDir = false;
+		skis$pendingVel = false;
 		LocalPlayer self = Minecraft.getInstance().player;
 		if (self == null || packet.getId() != self.getId()) {
 			return;
 		}
-		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+		if (!SkisMod.isSkiMotionActive(self)) {
 			return;
 		}
+		boolean board = SnowboardControl.isSnowboard(self);
+		// 刹车 / 保持段：整份恢复包头那一刻的速度 —— 包只是服务端手里的回声，
+		// 套用它会把客户端每 tick 的减速抹平（表现为「刹到某个速度就固定」）。
+		com.hzhe9.skis.util.SkiKeys keys = com.hzhe9.skis.client.SkisClient.keysOf(self);
+		boolean braking = board
+				? SnowboardControl.isBrakingInput(self, keys, true)
+				: com.hzhe9.skis.AlpineSkiControl.isBrakingInput(self, keys);
+		if (braking || (!board && com.hzhe9.skis.AlpineSkiControl.isBrakeHolding(self))) {
+			self.setDeltaMovement(skis$pendingVelocity);
+			skis$pendingDir = false;
+			return;
+		}
+		if (board) {
+			return;   // 单板不走双板那套方向回正
+		}
+		if (!skis$pendingDir) {
+			return;
+		}
+		skis$pendingDir = false;
 		Vec3 vel = self.getDeltaMovement();
 		double mag = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
 		if (mag <= 1.0E-6) {

@@ -335,7 +335,7 @@ public final class AlpineSkiControl {
 	 * <p><b>想更慢改小、想更利落改大，只改这一个数</b>（<b>只服务双板</b>，单板的摩擦看
 	 * {@link SnowboardControl}；两个方向共用：正向按 S 与反脚按 W 是同一个动作的两侧）。
 	 */
-	private static final double BRAKE_STEP = 0.01D;
+	private static final double BRAKE_DECAY = 0.95D;
 
 	/**
 	 * <b>双板刹车接管的最小同向度</b>：速度单位向量与<b>身体轴线</b>同侧的点积阈值（<b>0.05</b>）——
@@ -770,11 +770,12 @@ public final class AlpineSkiControl {
 	}
 
 	/**
-	 * 双板：刹车时<b>每 tick 线性减掉的水平速度</b>（格/tick，见 {@link #BRAKE_STEP}）。
-	 * 「按下即刹、缓慢均匀」的那一个数 —— 想更慢改小、更利落改大，只改 {@link #BRAKE_STEP}。
+	 * 双板：刹车时<b>每 tick 保留的速度比例</b>（见 {@link #BRAKE_DECAY}）。
+	 * 0.95 ＝ 每 tick 掉 5%：满速 0.85 约 73 tick（3.65 s）落到 0.02，半速约 62 tick（3.1 s）——
+	 * 与初速无关，这是「不管多快都要差不多同样久」的唯一做法。取值必须 &lt; 1，1.0 ＝ 永不衰减（刹车失效）。
 	 */
-	public static double brakeStep() {
-		return BRAKE_STEP;
+	public static double brakeDecay() {
+		return BRAKE_DECAY;
 	}
 
 	/** 双板：<b>刹车接管的最小同向度</b>（与身体轴线的点积阈值，见 {@link #BRAKE_ALIGN_MIN}）。 */
@@ -926,7 +927,7 @@ public final class AlpineSkiControl {
 			return;   // 没按刹车键：松手维持当前速度（不补速、不托底）
 		}
 		double speed = motion.horizontalDistance();
-		double braked = Math.max(0.0D, speed - BRAKE_STEP);
+		double braked = speed * BRAKE_DECAY;
 		if (braked <= BRAKE_STOP_SPEED) {
 			// 已经停下：写 0 并进入保持段（速度几乎为 0 时 isBrakingInput 自然不成立，所以这里不会反复触发）
 			entity.setDeltaMovement(0.0D, motion.y, 0.0D);

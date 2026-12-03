@@ -495,7 +495,7 @@ public final class SkiGlide {
 			}
 		}
 		Double decay = board
-				? applyMomentumSnowboard(player, id, motion, speed, keys, carving)
+				? applyMomentumSnowboard(player, id, motion, speed, momentum, keys, carving)
 				: applyMomentumSkis(player, id, motion, speed, momentum, keys);
 		if (decay == null) {
 			return;                                             // 刹车那一 tick 已在分支里结算并返回
@@ -555,7 +555,7 @@ public final class SkiGlide {
 	 *                见那里的 A-3；这里不再重复调 {@link SnowboardControl#isCarving}，两处判定必须逐位一致）
 	 */
 	private static Double applyMomentumSnowboard(ServerPlayer player, Integer id, Vec3 motion, double speed,
-			SkiKeys keys, boolean carving) {
+			double momentum, SkiKeys keys, boolean carving) {
 		// ——— 单板 ———
 		double side = SnowboardControl.sideSign(keys);
 		// 正在转向（压着刃）时，反向侧压是「换刃转向」而不是刹车 ——
@@ -573,7 +573,21 @@ public final class SkiGlide {
 					? 0.0D
 					: horizontal.normalize().dot(SnowboardControl.sideLocked(id, player.getYRot(), 1.0D, false));
 			if (along * side <= 0.0D) {
-				MOMENTUM.put(id, speed);
+				// 反向＝刹车：每 tick ×SnowboardControl#brakeDecay()（与双板同口径）。
+				// 基准取动量账本而不是本 tick 读到的 speed —— travel 已把 speed 乘过摩擦，
+				// 用它当基准会退化成乘性衰减（旧实现是撤销托底让摩擦当刹车片，0.27 s 就停）。
+				double braked = momentum * SnowboardControl.brakeDecay();
+				if (braked < MOMENTUM_MIN) {
+					MOMENTUM.remove(id);
+					braked = 0.0D;
+				} else {
+					MOMENTUM.put(id, braked);
+				}
+				if (speed > 1.0E-6D) {
+					double keep = braked / speed;
+					player.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
+					player.hurtMarked = true;
+				}
 				return null;
 			}
 		}

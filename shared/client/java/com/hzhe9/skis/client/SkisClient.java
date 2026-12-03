@@ -439,8 +439,9 @@ public class SkisClient {
 	 * {@code ClientInputMixin} 里整份清零，速度在 {@code aiStep} 的 RETURN 直接写。
 	 *
 	 * <p>算法：记下按下那一刻的水平单位方向与 S₀，第 n 个刹车 tick 写
-	 * {@code S_n = max(0, S₀ − BRAKE_STEP×n)}，方向固定为按下那一刻的单位向量、{@code y} 不动；
-	 * S 归 0 后交给 {@link AlpineSkiControl#startBrakeHold}（保持段由 {@code applyBrake} 现有机制接管）。
+	 * {@code S_n = S₀ × 比例^n}（比例 ＝ {@link AlpineSkiControl#brakeDecay()} / {@link SnowboardControl#brakeDecay()}，
+	 * 都是 0.95）。方向固定为按下那一刻的单位向量、{@code y} 不动。
+	 * S 归 0 后：双板交给 {@link AlpineSkiControl#startBrakeHold}，单板直接放掉。
 	 * 没在刹（松手）就只清状态、<b>不写速度</b> —— 松手就保持当前值。
 	 */
 	public static void tickBrakeAfterTravel(LocalPlayer self) {
@@ -448,18 +449,23 @@ public class SkisClient {
 			return;
 		}
 		int id = self.getId();
-		if (!SkisMod.isSkiMotionActive(self) || SnowboardControl.isSnowboard(self)) {
+		if (!SkisMod.isSkiMotionActive(self)) {
 			forgetBrakeRamp(id);
 			return;
 		}
+		boolean board = SnowboardControl.isSnowboard(self);
 		// 与 applyBrake（aiStep HEAD）的分工：它负责保持段与「什么都不做」；一旦它已经把速度写成 0 /
-		// 进入保持段，这一份就不能再写 —— 否则两边互相抵消。
-		if (AlpineSkiControl.isBrakeHolding(self)) {
+		// 进入保持段，这一份就不能再写 —— 否则两边互相抵消。单板没有保持段。
+		if (!board && AlpineSkiControl.isBrakeHolding(self)) {
 			forgetBrakeRamp(id);
 			return;
 		}
 		Vec3 motion = self.getDeltaMovement();
-		if (!AlpineSkiControl.isBrakingInput(self, keysOf(self))) {
+		SkiKeys keys = keysOf(self);
+		boolean braking = board
+				? SnowboardControl.isBrakingInput(self, keys, true)
+				: AlpineSkiControl.isBrakingInput(self, keys);
+		if (!braking) {
 			// 没在刹：只清状态，不写速度（松手就停在当前这个值）
 			forgetBrakeRamp(id);
 			return;
@@ -479,7 +485,11 @@ public class SkisClient {
 			s0 = BRAKE_RAMP_SPEED.getOrDefault(id, 0.0D);
 			n = BRAKE_RAMP_TICKS.getOrDefault(id, 0) + 1;
 		}
-		double speed = Math.max(0.0D, s0 - AlpineSkiControl.brakeStep() * n);
+		double decay = board ? SnowboardControl.brakeDecay() : AlpineSkiControl.brakeDecay();
+		double speed = s0 * Math.pow(decay, n);
+		if (speed <= AlpineSkiControl.brakeStopSpeed()) {
+			speed = 0.0D;   // 比例衰减到不了精确 0，低于「已经停下」的门槛就截断
+		}
 		BRAKE_RAMP_TICKS.put(id, n);
 		// 方向固定为按下那一刻的水平单位向量，y 分量原样不动
 		self.setDeltaMovement(dir.x * speed, motion.y, dir.z * speed);
@@ -487,7 +497,9 @@ public class SkisClient {
 			// 到 0：保持段交给 applyBrake；斜坡状态同步丢掉 ——
 			// 保持段结束后不能拿过期的 S₀ / n 再刹一遍（那会直接又进保持段、锁死）
 			forgetBrakeRamp(id);
-			AlpineSkiControl.startBrakeHold(self);
+			if (!board) {
+				AlpineSkiControl.startBrakeHold(self);
+			}
 		}
 	}
 
