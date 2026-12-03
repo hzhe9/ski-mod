@@ -63,8 +63,13 @@ dependencies {
 	clientAnnotationProcessor "org.spongepowered:mixin:${project.mixin_processor_version}:processor"
 
 	// MixinExtras：Forge 1.20.1 不自带（Fabric 是 loader 带的），@WrapOperation 要用。
-	// 官方配方：compileOnly + annotationProcessor 拿 common 的注解与类，jarJar 把 forge 完整包打成嵌套 jar
-	compileOnly annotationProcessor("io.github.llamalad7:mixinextras-common:${project.mixinextras_version}")
+	// 官方配方：compileOnly + annotationProcessor 拿 common 的注解与类，jarJar 把 forge 完整包打成嵌套 jar。
+	// 两个 annotationProcessor 配置都要挂：main 与 client 各有一份 mixin AP（各自出一份 refmap），
+	// MixinExtrasAP 靠 javac 的 Processor 发现机制在静态初始化时把 @WrapOperation 等 injector
+	// 注册进 mixin 的 InjectionInfo 表；少了 client 那份，client 里的 @WrapOperation 就不会进 refmap。
+	compileOnly "io.github.llamalad7:mixinextras-common:${project.mixinextras_version}"
+	annotationProcessor "io.github.llamalad7:mixinextras-common:${project.mixinextras_version}"
+	clientAnnotationProcessor "io.github.llamalad7:mixinextras-common:${project.mixinextras_version}"
 	implementation jarJar("io.github.llamalad7:mixinextras-forge:${project.mixinextras_version}") {
 		jarJar.ranged(it, "[${project.mixinextras_version},)")
 	}
