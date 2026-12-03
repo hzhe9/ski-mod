@@ -16,6 +16,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -155,6 +156,20 @@ public final class SkiGlide {
 			SnowboardControl.forget(player.getId(), false);
 			AlpineSkiControl.forgetBody(player.getId(), false);
 			// 空中状态 / 失控计时由上面两个 forget 清各自那一端（这里传 false ＝ 只清服务端的表）
+			return;
+		}
+		if (isInPowderSnow(player)) {
+			// ——— 细雪（powder snow）：这一 tick 整份交还原版 ———
+			// 陷进去 / 减速 / 视线遮挡全靠原版（{@code PowderSnowBlock} 的碰撞形状 + {@code entityInside}），
+			// 这里一条滑行物理都不跑：
+			// ① 台阶高度写回原值 —— 穿板时 1.0 的抬腿会把人直接迈到细雪方块顶面上（原版 0.6 迈不上去，
+			//    于是像原版那样陷进去），这是「被撑在雪面」最直接的原因；
+			// ② 动量 / 下落累计 / 撞墙计数全丢 —— 否则出细雪那一刻动量托底会把人从雪里弹出去；
+			// ③ 不做贴地对齐（{@link #isNearGroundForSpeed}）与速度回正 —— 见那两个方法的细雪旁路。
+			exitSkiAttributes(player);
+			forgetPhysics(player.getId());
+			SnowboardControl.forget(player.getId(), false);
+			AlpineSkiControl.forgetBody(player.getId(), false);
 			return;
 		}
 		// 起跳力度 / 后空翻 / 落地：服务端只管失控计时 —— 角度只有客户端知道（按住空格），
@@ -898,11 +913,41 @@ public final class SkiGlide {
 	 * <b>不认材质</b>：量的是任意非空气方块的上表面，雪线以下的石坡 / 泥土坡一样能回正。
 	 */
 	public static boolean isNearGroundForSpeed(Entity entity) {
+		if (isInPowderSnow(entity)) {
+			return false;   // 细雪里按原版走：贴地对齐整段旁路（含 NEAR_GROUND_RANGE 那档容差）
+		}
 		if (entity.onGround()) {
 			return true;
 		}
 		return entity.getDeltaMovement().y <= 0.0D
 				&& terrainGap(entity) <= NEAR_GROUND_RANGE;
+	}
+
+	/**
+	 * <b>穿板时人是不是在细雪（powder snow）里</b> —— 细雪旁路的唯一判据。
+	 *
+	 * <p>用原版方块判断（{@code Blocks.POWDER_SNOW}），不看自造的方块表、也不看 1.20.1 里同名标志
+	 * 的具体实现（那是个每 tick 由 {@code Entity#checkInsideBlocks} 维护的瞬时值）。看三格：
+	 * <ul>
+	 *   <li><b>脚底那一格</b> —— 已经陷进去（原版正常状态）；</li>
+	 *   <li><b>脚底往下一格</b> —— 人还<b>站在细雪顶面</b>上（正是要修的那个症状）；</li>
+	 *   <li><b>脚底往上一格</b> —— 细雪没到膝盖以上、但脚已经埋进雪面。</li>
+	 * </ul>
+	 * 三个都查是为了「站在雪面上」和「已经陷进去」两种情况都能识别 —— 只查脚下那一格的话，
+	 * 一旦被撑到顶面（脚在细雪方块上方那一格）就判不出来，旁路形同虚设。
+	 *
+	 * <p><b>不影响普通地面 / 普通雪块</b>：判据只有 {@code POWDER_SNOW} 这一个方块，普通雪块
+	 * （{@code minecraft:snow_block}）与雪层（{@code minecraft:snow}）都不命中。
+	 */
+	public static boolean isInPowderSnow(Entity entity) {
+		if (entity == null) {
+			return false;
+		}
+		Level level = entity.level();
+		BlockPos feet = entity.blockPosition();
+		return level.getBlockState(feet).is(Blocks.POWDER_SNOW)
+				|| level.getBlockState(feet.below()).is(Blocks.POWDER_SNOW)
+				|| level.getBlockState(feet.above()).is(Blocks.POWDER_SNOW);
 	}
 
 	/**

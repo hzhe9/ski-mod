@@ -1099,6 +1099,9 @@ public final class SnowboardControl {
 	 * 所以「空中不改速度方向」这条规则完好 —— 只是不再把坡面抖动那几 tick 误判成空中。
 	 */
 	public static boolean isSpeedAlignable(Entity entity) {
+		if (SkiGlide.isInPowderSnow(entity)) {
+			return false;   // 细雪里按原版走：不做贴地对齐、不转速度（陷进去 / 减速交给原版）
+		}
 		if (entity.onGround()) {
 			return true;
 		}

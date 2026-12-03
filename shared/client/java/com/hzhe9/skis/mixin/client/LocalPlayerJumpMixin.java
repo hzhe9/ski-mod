@@ -39,6 +39,11 @@ public abstract class LocalPlayerJumpMixin {
 	@Inject(method = "aiStep", at = @At("HEAD"))
 	private void skis$jumpBeforeTravel(CallbackInfo ci) {
 		LocalPlayer self = (LocalPlayer) (Object) this;
+		// 细雪（powder snow）：起跳 / 刹车 / 回正全部跳过 —— 陷进去、减速按原版走
+		// （速度由原版细雪物理决定，这里写进去的每一笔都会把玩家按在雪面上）。
+		if (com.hzhe9.skis.SkiGlide.isInPowderSnow(self)) {
+			return;
+		}
 		// 1.20.1 的 LocalPlayer.input 是公开字段（jumping = 空格），永不为 null
 		boolean holdingJump = self.input != null && self.input.jumping;
 		SkiAir.tryJump(self, SkiAir.tuning(self), holdingJump, self.onGround());
