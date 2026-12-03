@@ -1,7 +1,7 @@
 // Root project carries no code: the mod is built once per loader
-// (fabric/ and neoforge/), both compiling the shared sources in shared/.
+// (fabric/ and forge/), both compiling the shared sources in shared/.
 tasks.register('buildAll') {
 	group = 'build'
-	description = 'Builds the Fabric and NeoForge jars.'
-	dependsOn ':fabric:build', ':neoforge:build'
+	description = 'Builds the Fabric and Forge jars.'
+	dependsOn ':fabric:build', ':forge:build'
 }

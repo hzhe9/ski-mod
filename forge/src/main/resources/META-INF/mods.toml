@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+issueTrackerURL="https://github.com/hzhe9/ski-mod/issues"
+
+[[mods]]
+modId="skis"
+version="${version}"
+displayName="Modern Skis"
+authors="hzhe9"
+description='''Alpine skis, a snowboard and a ski pole with real glide physics — carve down slopes, hold momentum, brake on your edges. 6 cosmetic styles, craftable from wood, leather and a few materials.'''
+logoFile="assets/skis/icon.png"
+
+[[dependencies.skis]]
+modId="forge"
+mandatory=true
+versionRange="[47,48)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.skis]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="BOTH"

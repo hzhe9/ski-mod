@@ -1,0 +1,16 @@
+{
+	"required": true,
+	"package": "com.hzhe9.skis.mixin",
+	"compatibilityLevel": "JAVA_17",
+	"refmap": "skis.refmap.json",
+	"mixins": [
+		"LivingEntityJumpMixin",
+		"EntityStartRidingMixin",
+		"PlayerGlideMixin",
+		"LivingEntityClimbMixin",
+		"EntitySwimMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

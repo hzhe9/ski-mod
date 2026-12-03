@@ -1,0 +1,27 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "com.hzhe9.skis.mixin.client",
+	"compatibilityLevel": "JAVA_17",
+	"refmap": "skis.client.refmap.json",
+	"plugin": "com.hzhe9.skis.mixin.client.compat.SkisClientSideMixinPlugin",
+	"client": [
+		"HumanoidModelMixin",
+		"PlayerModelThighMixin",
+		"EntityStepSoundMixin",
+		"GameRendererBobMixin",
+		"LivingEntityFallSoundMixin",
+		"PlayerStepSoundMixin",
+		"ClientInputMixin",
+		"EntityTiltMixin",
+		"CameraTiltMixin",
+		"CameraFlipMixin",
+		"CameraViewSmoothingMixin",
+		"SkiHeadLimitMixin",
+		"LocalPlayerJumpMixin",
+		"AlpineMotionPacketMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
