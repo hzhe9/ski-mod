@@ -68,7 +68,12 @@ public final class ModItems {
 		if (index > 0) {
 			stack.getOrCreateTag().putInt("CustomModelData", index);
 		}
-		stack.setHoverName(Component.translatable("item.skis." + base + "." + variant));
+		// 自定义名在原版 tooltip 里一律被套上 ITALIC（{@code ItemStack#getTooltipLines} 把名字 append 到
+		// 一个空组件上再 {@code withStyle(ChatFormatting.ITALIC)}），所以样式要写在名字<b>自己</b>身上：
+		// {@code withItalic(false)} 是显式的 italic=FALSE，子组件的显式样式优先于父组件继承下来的 ITALIC，
+		// 于是显示成正常字重（{@code ChatFormatting.RESET} 也等效，但会把颜色一起定成白色，这里只关斜体）。
+		stack.setHoverName(Component.translatable("item.skis." + base + "." + variant)
+				.withStyle(style -> style.withItalic(false)));
 		return stack;
 	}
 
