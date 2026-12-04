@@ -16,9 +16,10 @@ import net.minecraft.util.Mth;
  *
  * <p><b>两条路</b>（每 tick 一次，只对本机玩家）：
  * <ol>
- *   <li><b>普通跟随仍 1:1</b>：目标与当前平滑值的<b>折圈</b>距离 ≤ {@link SnowboardControl#HEAD_MODEL_LIMIT_DEGREES}
+ *   <li><b>普通跟随仍 1:1</b>：目标与当前平滑值的<b>原差</b>（不折圈）≤ {@link SnowboardControl#HEAD_MODEL_LIMIT_DEGREES}
  *       120° 时，直接返回 {@code headModelOffset(视 yaw − 身体朝向)} —— <b>逐 tick 逐字等于旧值</b>，
- *       没有滞后、没有插值；平滑值也随手写成同一个数，不积累任何偏移。</li>
+ *       没有滞后、没有插值；平滑值也随手写成同一个数，不积累任何偏移。<b>必须用原差</b>：
+ *       翻侧的原差是 240°，折圈之后恰好等于 120，用折圈量会把翻侧误判成普通跟随（正是「瞬间翻侧」的来源）。</li>
  *   <li><b>只有需要翻侧时才扭头</b>：上式 > 120°（等价于「翻侧：+120 → −120」）时进入扭头状态，
  *       每 tick 朝目标走 {@link #HEAD_TURN_SWEEP_DEGREES_PER_TICK} 24°，残余 &lt;
  *       {@link #HEAD_TURN_SNAP_DEGREES} 1° 时吸附并退出（那 240° 的翻侧走 <b>10 tick ≈ 0.5 s</b>）。</li>
@@ -103,9 +104,15 @@ public final class HeadTurnSmoothing {
 
 		// 视角本身没被夹（|偏角| ≤ 限位）＝「目标就是视角本身」，这才允许 1:1 直接跟随；
 		// 越过限位之后目标被钉在 ±120，翻侧那一下要靠扭头顶替，不能一 tick 横穿 240°。
-		// 这里的距离仍按折圈短弧量（只用来判「近不近」，不参与扭头步进）。
-		float followDelta = Mth.wrapDegrees(target - state.angle);
-		if (!state.sweeping && Math.abs(followDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
+		//
+		// <b>判据必须用「不折圈的原差」</b>：翻侧是 +120 → −120，原差 240°；而
+		// {@code Mth.wrapDegrees(240)} ＝ −120、{@code wrapDegrees(−240)} ＝ +120 ——
+		// 折过之后 |残差| 恰好等于限位 120，与「普通跟随」的边界重合，`<= 120` 会把翻侧当场判成
+		// 普通跟随、一 tick 直接写目标（用户实测的「从背后转过去时头是瞬间到达」）。
+		// 两端都在 [−120°, +120°] 内，原差 ∈ [−240°, +240°]，普通跟随的原差本来就 ≤ 120，
+		// 所以拿原差比限位就能把「翻侧（240°）」与「跟随（≤ 120°）」干净地分开。
+		float rawDelta = target - state.angle;
+		if (!state.sweeping && Math.abs(rawDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
 			// ——— 普通跟随：1:1 等于旧值（逐字一致，不加任何滞后）———
 			state.angle = target;
 			return target;
