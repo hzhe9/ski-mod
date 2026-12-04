@@ -822,7 +822,7 @@ public final class SkiAir {
 	 * <b>这一趟腾空是「跳起来的」且还没落地</b>吗（客户端那张表的 {@code jumpedThisAir}）。
 	 *
 	 * <p>只给<b>滑行音效</b>用（{@code client/GlideSounds}）：用户 2026-11-24 的口径是「只要跳起来了，
-	 * 不管离地多高都没声，落地后才回到 2 格规则」—— 所以这个标志是「起跳置位、真落地清零」，
+	 * 不管离地多高都没声，落地后才回到 1.5 格规则」—— 所以这个标志是「起跳置位、真落地清零」，
 	 * 与「离地多高」无关（高度那条由 {@code GlideSounds.GROUND_RANGE} 管）。
 	 *
 	 * <p>口径与 {@link #airPoseBlend} 同一个字段：坡面抖 1~2 tick 的假贴地不算落地
