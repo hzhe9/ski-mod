@@ -718,7 +718,7 @@ public final class SkiAir {
 		}
 		boolean clean = isCleanLanding(angleDegrees, tuning);
 		if (clean) {
-			// 净落：这一趟真的翻过就奖励一次瞬间加速（用户 2026-11-24）；
+			// 净落：这一趟真的翻过就起一笔正账本（奖励 ×1.3，多出来的那一份在 2 秒内褪掉）；
 			// flipReward 关掉时 boostFlipLanding 自己按「不做」处理
 			boostFlipLanding(player, angleDegrees, tuning);
 			return true;
