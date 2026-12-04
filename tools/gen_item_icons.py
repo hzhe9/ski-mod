@@ -1,4 +1,4 @@
-"""把 6 款板子 + 滑雪杖的**物品图标换成真 3D 模型**（不再用 16x16 平面图）。
+"""把 6 款板子的**物品图标换成真 3D 模型**（不再用 16x16 平面图）。
 
 思路：物品模型（`assets/<ns>/models/item/*.json`）与方块模型同一套格式——
 用 `elements` 直接放几何体，贴图沿用**脚上那套 128x32 实体贴图**（UV 同一份像素区，不用另画图）。
@@ -14,10 +14,17 @@
 另外：**模型的 GUI 窗口只有一格（16x16x16）**，超出就裁掉 —— 所以图标几何体要缩到 0..16 里，
 居中在 (8,8,8)；这比调 `display.gui` 的 translation/scale 可靠（原先的滑雪杖就是这么做的）。
 
-**同款式的 6 份元素几何完全一样，只差 2 行贴图引用 —— 所以每个板种只写两个基模型**
-（`<id>_base_gui.json` / `<id>_base_hand.json`，含 `display` + `textures` + 完整 `elements`），
-6 款式 × GUI/手持共 12 个文件缩成 `{"parent": "<基模型>", "textures": {...}}` 的小文件（模型继承，
-`textures` 子覆盖父）。改几何 = 只改基模型；加一款 = 只加一个几行的小文件。
+**同款式的 6 份元素几何完全一样，只差 2 行贴图引用 —— 所以几何只写一份，6 款各出一份完整模型**
+（`<id>.json` / `<id>_<款>.json`，共 12 份）。
+
+**1.20.1 的产物形状 = 一个物品一份完整模型**（几何 + 全部 `display` 都在同一份里），与 26.2 不同：
+1.20.1 没有 1.20.4+ 的 `items/` 模型定义，没法按 display_context 把 gui 分流到另一份模型；
+父模型写 `item/handheld` 会链到 `builtin/generated`（单 quad 平面 sprite），自定义 `elements` 完全不参与渲染。
+所以父模型取 `minecraft:block/block` + `gui_light: front`，`display` 里同时放 hand 四向与 gui。
+26.2 那套分体模型（`<id>_base_gui` / `<id>_base_hand` / `<id>_<款>_hand` / `ski_pole_gui`）在 1.20.1
+已合并进单模型并删除（470e75a），本脚本不再产出；`ski_pole.json` 在 1.20.1 是手写模型，不生成。
+基础款（wood）额外带 `overrides`：`CustomModelData` 1..5 → 各款式模型（运行时按 `ModItems.VARIANTS`
+顺序写 CMD）。
 
 用法: python gen_item_icons.py   （默认写入仓库；--dry 只渲染预览不落盘）
 """
@@ -27,7 +34,17 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 仓库根（本脚本在 tools/ 下）
-RES = os.path.join(ROOT, "src", "main", "resources", "assets", "skis")
+
+
+def _src_main(root):
+    """源码集根：单 loader 布局是 src/main；多 loader（shared/main + fabric/ + neoforge/）用 shared/main。"""
+    for rel in (os.path.join("src", "main"), os.path.join("shared", "main")):
+        if os.path.isdir(os.path.join(root, rel)):
+            return os.path.join(root, rel)
+    return os.path.join(root, "src", "main")
+
+
+RES = os.path.join(_src_main(ROOT), "resources", "assets", "skis")
 MODELS = os.path.join(RES, "models", "item")
 
 ENTITIES = os.path.join(RES, "textures", "entity")
@@ -230,13 +247,11 @@ def board_texture(board, variant):
     return tex
 
 
-def build_gui_model(board):
-    """生成一个板种的 **GUI 图标基模型**（`<id>_base_gui.json`，贴图用基础款）。
+def build_elements(board):
+    """一个板种的**元素几何**（6 款共用，只差贴图引用）。
 
     几何流程：实体空间 → 方块空间（居中到原点）→ **按 display 旋转算投影**，据此定缩放到一格
     （11 单位，留出旋转余量）→ 平移回 (8,8,8)。旋转交给模型的 display，不在坐标里烘焙。
-
-    <p>款式差异只有两行贴图，所以 6 款共用这一份（款式文件只写 parent + textures）。
     """
     boxes = collect(board)
     to_block = lambda ex, ey, ez: (ex, 24.0 - ey, ez)   # 不做 x 镜像（与脚上视图的斜向一致）
@@ -263,87 +278,45 @@ def build_gui_model(board):
         p = to_block(ex, ey, ez)
         return tuple((p[k] - center[k] + fix[k]) * scale + offs[k] for k in range(3))
 
-    # 物品模型只能引用 textures/item/（entity/ 不进物品图集 → 图标紫黑缺失）
-    tex = board_texture(board, BASE)
-    return {
-        "parent": "minecraft:item/handheld",
-        "display": {"gui": GUI_DISPLAY[board]},
-        "textures": {"tex": tex, "particle": tex},
-        "elements": [element_for_box(b, to_model) for b in boxes],
-    }
+    return [element_for_box(b, to_model) for b in boxes]
 
 
-# ------------------------------------------- 手上/地面模型（脚上几何、无鞋、原尺寸）
-def build_hand_model(board):
-    """手（1/3 人称）与地面等上下文用：**脚上模型的原尺寸几何**，去掉雪鞋、不缩放。
+def overrides_for(board):
+    """基础款模型的 `overrides`：`CustomModelData` 1..5 → 各款式模型。
 
-    - 几何与脚上完全一致（collect 已按 WITH_BOOTS 排除雪鞋），只做「实体空间 → 方块空间 → 居中 (8,8,8)」；
-    - 不做图标那种 11 格适配缩放 —— 手上要的是真板尺寸（双板全长 26 单位 ≈ 162 cm）；
-    - GUI 仍走图标模型：items/ 定义按 display_context 分流（gui → 图标，其余 → 本模型）；
-    - display 竖持 [90,0,0]（顺序先 Z 后 X ⇒ 板面朝镜头 + 竖起来），pos/scale 见 HAND_DISPLAY。
+    编号就是 `VARIANTS` 的下标（运行时 `ModItems.variantStack` 按同一张顺序表写 CMD），
+    wood 是基础款本身、不占 CMD。
     """
-    boxes = collect(board)
-    to_block = lambda ex, ey, ez: (ex, 24.0 - ey, ez)
-    pts = [to_block(b[2] + (b[5] if i & 1 else 0), b[3] + (b[6] if i & 2 else 0),
-                    b[4] + (b[7] if i & 4 else 0))
-           for b in boxes for i in range(8)]
-    center = [(min(p[k] for p in pts) + max(p[k] for p in pts)) / 2.0 for k in range(3)]
-
-    def to_model(ex, ey, ez):
-        p = to_block(ex, ey, ez)
-        return tuple(p[k] - center[k] + 8.0 for k in range(3))
-
-    tex = board_texture(board, BASE)
-    return {
-        "parent": "minecraft:item/handheld",
-        "display": dict(HAND_DISPLAY),
-        "textures": {"tex": tex, "particle": tex},
-        "elements": [element_for_box(b, to_model) for b in boxes],
-    }
+    return [
+        {"predicate": {"custom_model_data": cmd}, "model": f"skis:item/{board}_{variant}"}
+        for cmd, variant in enumerate(VARIANTS)
+        if variant != BASE
+    ]
 
 
-def build_variant_model(base, board, variant):
-    """款式文件：只写 `parent` + 两行贴图（几何与 display 全部继承基模型）。
+def build_item_model(board, variant):
+    """**1.20.1 的一个物品模型**：几何（图标一格缩放）+ hand 四向 + gui，全写在同一份里。
 
-    解析后与「整份复制 + 换两行贴图」逐字段相同 —— 模型继承对 `textures` 是逐键合并（子覆盖父），
-    对 `elements` / `display` 是整块覆盖或逐键覆盖（款式文件两者都不写 ⇒ 全部继承）。
-
-    @param base 基模型名（`<id>_base_gui` / `<id>_base_hand`，不带命名空间）
+    - 父模型 `minecraft:block/block`：1.20.1 的 `item/handheld` 会链到 `builtin/generated`
+      （单 quad 平面 sprite），自定义 `elements` 不参与渲染（470e75a 的教训）；
+      `gui_light: front` 是 1.20.1 图标 / 手持有光的关键，别丢；
+    - `display`：hand 四向取 `HAND_DISPLAY`（竖持 / 夹板），`gui` 取 `GUI_DISPLAY`（图标那一眼的角度）；
+    - 贴图只能引用 `textures/item/`（entity/ 不进物品图集 → 图标紫黑缺失）；
+    - 基础款带 `overrides`，其余款式不带。
     """
     tex = board_texture(board, variant)
-    return {
-        "parent": f"skis:item/{base}",
+    display = dict(HAND_DISPLAY)
+    display["gui"] = GUI_DISPLAY[board]
+    model = {
+        "parent": "minecraft:block/block",
+        "gui_light": "front",
         "textures": {"tex": tex, "particle": tex},
+        "display": display,
+        "elements": build_elements(board),
     }
-
-
-# ----------------------------------------------------------------- 滑雪杖 GUI 模型
-def build_pole_gui():
-    """滑雪杖：把手上那根真 3D 杖缩进一格（uv 照抄原模型，只改几何坐标）。"""
-    src = json.load(open(os.path.join(MODELS, "ski_pole.json"), encoding="utf-8"))
-    els = src["elements"]
-    ys = [c for e in els for c in (e["from"][1], e["to"][1])]
-    zs = [c for e in els for c in (e["from"][2], e["to"][2])]
-    xs = [c for e in els for c in (e["from"][0], e["to"][0])]
-    span_y = max(ys) - min(ys)
-    scale = 12.0 / span_y
-    cx = 8.0 - (min(xs) + max(xs)) / 2.0 * scale
-    cy = 8.0 - (min(ys) + max(ys)) / 2.0 * scale
-    cz = 8.0 - (min(zs) + max(zs)) / 2.0 * scale
-    out = []
-    for e in els:
-        out.append({
-            "from": [round(e["from"][0] * scale + cx, 4), round(e["from"][1] * scale + cy, 4),
-                     round(e["from"][2] * scale + cz, 4)],
-            "to": [round(e["to"][0] * scale + cx, 4), round(e["to"][1] * scale + cy, 4),
-                   round(e["to"][2] * scale + cz, 4)],
-            "faces": e["faces"],
-        })
-    return {
-        "textures": src["textures"],
-        "display": {"gui": {"rotation": [6, 22, -8], "translation": [0, 0, 0], "scale": [1, 1, 1]}},
-        "elements": out,
-    }
+    if variant == BASE:
+        model["overrides"] = overrides_for(board)
+    return model
 
 
 def write_json(path, data):
@@ -357,21 +330,11 @@ def write_json(path, data):
 def main():
     dry = "--dry" in sys.argv
     for board in ("modern_ski", "snowboard"):
-        # 每个板种两个基模型（GUI 图标缩放版 / 手上原尺寸版），6 款共用
-        gui_base = f"{board}_base_gui"
-        hand_base = f"{board}_base_hand"
-        if not dry:
-            write_json(os.path.join(MODELS, f"{gui_base}.json"), build_gui_model(board))
-            write_json(os.path.join(MODELS, f"{hand_base}.json"), build_hand_model(board))
         for variant in VARIANTS:
             sfx = "" if variant == BASE else "_" + variant
             if not dry:
                 write_json(os.path.join(MODELS, f"{board}{sfx}.json"),
-                           build_variant_model(gui_base, board, variant))
-                write_json(os.path.join(MODELS, f"{board}{sfx}_hand.json"),
-                           build_variant_model(hand_base, board, variant))
-    if not dry:
-        write_json(os.path.join(MODELS, "ski_pole_gui.json"), build_pole_gui())
+                           build_item_model(board, variant))
     print("done", "(dry)" if dry else "")
 
 

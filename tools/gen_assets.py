@@ -7,7 +7,6 @@
   assets/skis/textures/item/ski_board[_<v>].png        上两者的同名副本 —— 物品图标模型专用（entity/ 不进物品图集）
   assets/skis/textures/item/snowboard[_<v>].png        同上（单板）
   assets/skis/textures/item/ski_pole.png               滑雪杖 3D 模型贴图（64x64）
-  assets/skis/textures/entity/equipment/humanoid/modern_ski.png 备用护甲层（旧方案）
   assets/skis/icon.png                                 mod 图标（底板上贴一块石墨款板子图形）
 
 物品栏图标**不在本脚本里**：6 款板 + 杖的图标都是真 3D 模型（`elements` 复用上面的实体贴图），
@@ -23,41 +22,41 @@ UV 约定（CubeListBuilder 自动布局；⚠ 板面 v 轴与板的前后方向
   ⚠ 改板身尺寸（长/宽）会整体挪动上面所有 u 数字，必须同步改；小件的新区域不能压到「侧面那一行」。
 
 滑雪杖贴图 64x64：杖身 u0-4 / 握把 u6-10 / 挡雪盘 u12-16（一个 UV 单位 = 4 像素）。
-备用护甲层以原版 iron.png 的靴子像素为模板（只保留靴子用到的 texel 再重上色）。
+
+多 loader 源集：资源在 `shared/main/resources`（1.20.1 起 `src/main` 已不存在），由 `_src_main()` 解析。
+**没有备用护甲层**：1.20.1 没有 `textures/entity/equipment/humanoid/*`（那是 1.20.5+ 的目录结构），
+护甲层贴图直接取 `textures/entity/<board>_<款>.png`（见 `BoardArmorRenderer`），
+原 26.2 的 `armor_layer()` 产物在 1.20.1 移植时已删除（6303bf7），本脚本不再产出。
 
 用法: python tools/gen_assets.py
 """
-import io
 import os
-import zipfile
 
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ASSETS = os.path.join(ROOT, "src", "main", "resources", "assets", "skis")
+
+
+def _src_main(root):
+    """源码集根：单 loader 布局是 src/main；多 loader（shared/main + fabric/ + neoforge/）用 shared/main。"""
+    for rel in (os.path.join("src", "main"), os.path.join("shared", "main")):
+        if os.path.isdir(os.path.join(root, rel)):
+            return os.path.join(root, rel)
+    return os.path.join(root, "src", "main")
+
+
+ASSETS = os.path.join(_src_main(ROOT), "resources", "assets", "skis")
 TEX_ITEM = os.path.join(ASSETS, "textures", "item")
 TEX_ENTITY = os.path.join(ASSETS, "textures", "entity")
-TEX_ARMOR = os.path.join(TEX_ENTITY, "equipment", "humanoid")
 ICON = os.path.join(ASSETS, "icon.png")
 
-# Gradle user home: prefer $GRADLE_USER_HOME, fall back to ~/.gradle.
-# The vanilla client jar is read from the Loom cache to build the texture atlas.
-GRADLE_HOME = os.environ.get("GRADLE_USER_HOME") or os.path.join(os.path.expanduser("~"), ".gradle")
-VANILLA_JAR = os.path.join(
-    GRADLE_HOME, "caches", "fabric-loom", "26.2", "minecraft-client.jar"
-)
-
-# 与款式无关的固定配色（杖、备用护甲层）
+# 与款式无关的固定配色（滑雪杖）
 SHAFT = (198, 208, 216, 255)
 SHAFT_HI = (235, 242, 249, 255)
 GRIP = (36, 40, 45, 255)
 GRIP_HI = (86, 94, 104, 255)
 BASKET = (255, 138, 40, 255)
 BASKET_DK = (196, 90, 16, 255)
-ARMOR_DARK = (30, 44, 62, 255)
-ARMOR_MID = (46, 74, 104, 255)
-ARMOR_BOARD = (226, 238, 248, 255)
-ARMOR_ACCENT = (41, 196, 255, 255)
 
 # ---------------------------------------------------------------- 款式表
 # ops = [(l0, l1, w0, w1, color)]：l=1 是板头侧、w=0/1 是板的两侧；按顺序覆盖，后者优先。
@@ -222,29 +221,6 @@ def pole_texture():
     return img
 
 
-def armor_layer():
-    """旧方案备用：取原版 iron.png 的靴子像素作模板，重上色。"""
-    with zipfile.ZipFile(VANILLA_JAR) as jar:
-        data = jar.read("assets/minecraft/textures/entity/equipment/humanoid/iron.png")
-    vanilla = Image.open(io.BytesIO(data)).convert("RGBA")
-    vpx = vanilla.load()
-    img = blank(64, 32)
-    for y in range(16, 32):
-        for x in range(0, 16):
-            if vpx[x, y][3] == 0:
-                continue
-            if y >= 31:
-                color = ARMOR_BOARD
-            elif y == 30:
-                color = ARMOR_ACCENT
-            elif y in (28, 29):
-                color = ARMOR_MID
-            else:
-                color = ARMOR_DARK
-            put(img, x, y, color)
-    return img
-
-
 def mod_icon():
     """128x128 mod 图标：深色渐变底 + 石墨款滑雪板。"""
     size = 128
@@ -259,11 +235,10 @@ def mod_icon():
 
 
 def main():
-    for d in (TEX_ITEM, TEX_ENTITY, TEX_ARMOR):
+    for d in (TEX_ITEM, TEX_ENTITY):
         os.makedirs(d, exist_ok=True)
     outputs = {
         os.path.join(TEX_ITEM, "ski_pole.png"): pole_texture(),
-        os.path.join(TEX_ARMOR, "modern_ski.png"): armor_layer(),
         ICON: mod_icon(),
     }
     for v in VARIANTS:
