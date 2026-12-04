@@ -373,6 +373,19 @@ public final class AlpineSkiControl {
 	private static final IdMap<Integer> BRAKE_HOLD_SERVER = new IdMap<>();
 
 	/**
+	 * <b>客户端</b>实体 id → <b>按下刹车那一刻</b>的水平速度（S₀，格/tick）。
+	 *
+	 * <p>存在的理由：客户端的减速斜坡（{@code SkisClient#tickBrakeAfterTravel}）在 {@code travel}
+	 * <b>之后</b>才跑，那时速度已经被地面摩擦乘过 ≈0.546；拿它当 S₀ 会让「按下去的第一 tick」
+	 * 先掉掉近一半，之后才是 0.95^n 的缓降。所以由 {@link #applyBrake} 在 {@code aiStep} 的 HEAD
+	 * （travel 之前）记下真实 S₀，斜坡按它算 {@code S₀ × 0.95^n}。
+	 *
+	 * <p>只有双板读这张表（单板那边有自己的那条路，不改）；写入点是 {@link #applyBrake} 的客户端分支，
+	 * 清理点是 {@link #startBrakeHold} / {@link #forgetBrakeEntry}（斜坡结束）与 {@link #forgetBody}。
+	 */
+	private static final IdMap<Double> BRAKE_ENTRY_CLIENT = new IdMap<>();
+
+	/**
 	 * <b>双板刹车的方向</b>判定阈值：速度方向与<b>身体轴线</b>（水平）的点积超过它（正向）／
 	 * 低于它的相反数（反脚），就算「还在沿这一侧滑」。
 	 *
@@ -575,6 +588,8 @@ public final class AlpineSkiControl {
 		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).remove(entityId);
 		// 刹到 0 的保持段：脱板 / 换板之后不能再锁着「停一下」（与 SkiGlide#forgetPhysics 同一条口径）
 		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).remove(entityId);
+		// 「按下刹车那一刻的速度」（客户端单份）：脱板 / 换板之后不能拿上一段的速度当 S₀
+		BRAKE_ENTRY_CLIENT.remove(entityId);
 		// 侧倾系数与「上一 tick 的 body yaw」（都是客户端单份，见 TURN_LEAN / TURN_LEAN_LAST_YAW）：
 		// 脱板 / 换板 / 换飞行立刻回站姿，同时把 yaw 基准丢掉 —— 再穿板时 yaw 会被重锁成别的值，
 		// 留着旧基准会在重锁那一 tick 算出一个大跳变、躯干凭空抽一下
@@ -599,6 +614,7 @@ public final class AlpineSkiControl {
 		table(ALIGN_SIDE_CLIENT, ALIGN_SIDE_SERVER, clientSide).clear();
 		table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).clear();
 		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).clear();
+		BRAKE_ENTRY_CLIENT.clear();
 		TURN_LEAN.clear();
 		TURN_LEAN_LAST_YAW.clear();
 	}
@@ -875,6 +891,18 @@ public final class AlpineSkiControl {
 	}
 
 	/**
+	 * <b>这一 tick 的按键里有没有刹车键</b>（双板：S 或 W，方向对不对由 {@link #isBrakingInput} 判）。
+	 *
+	 * <p>与 {@link #isBrakingInput} 的分工：那个还要求「速度还在这一侧」（点积 0.05 口径），
+	 * 速度被写成 0 的那一 tick 它会翻假；这个方法<b>只看按键</b>，给客户端的刹车斜坡判「用户还按着没松手」。
+	 * 斜坡靠它决定「判据翻假时是否保留已记下的 S₀」—— 详见
+	 * {@code SkisClient#tickBrakeAfterTravel}。
+	 */
+	public static boolean isBrakeKeyHeld(SkiKeys input) {
+		return input != null && (input.backward() || input.forward());
+	}
+
+	/**
 	 * <b>双板刹车（两端通用）</b>：按下即线性减速、掉多少留多少、松手维持当前速度。
 	 *
 	 * <p><b>为什么两端各跑一遍</b>（与 {@link #alignVelocity} 同一条理由）：1.20.1 的玩家位置是
@@ -926,6 +954,25 @@ public final class AlpineSkiControl {
 		if (!isBrakingInput(entity, input)) {
 			return;   // 没按刹车键：松手维持当前速度（不补速、不托底）
 		}
+		if (clientSide) {
+			// ——— 客户端：本方法只留「保持段」+ 记下「按下那一刻」的速度 ———
+			// 斜坡是 {@code SkisClient#tickBrakeAfterTravel}（按 S₀ × {@link #brakeDecay()}^n 写，
+			// 与单板同一份代码、同一个 {@link #brakeDecay()}），所以客户端这一端只该由它写速度。
+			//
+			// <b>为什么不能在这里按「这一 tick 读到的速度」判衰减 / 判停</b>：1.20.1 的玩家位置与速度
+			// 是客户端权威，服务端每 tick 的 {@code hurtMarked} 会广播一份
+			// {@code ClientboundSetEntityMotionPacket}，而那是<b>整份覆盖</b>（{@code Entity#lerpMotion}）——
+			// 服务端手里那份水平速度是它自己 {@code travel} + 摩擦出来的 ~0，于是客户端随时可能读到一帧 0。
+			// 一旦在这里读到 0，`braked <= BRAKE_STOP_SPEED` 就成立：写 0 + 进 8 tick 保持段，
+			// 而 {@code tickBrakeAfterTravel} 看到保持段又会整段让路 —— 这一下就是「按 S 一下就停」。
+			// 单板没有保持段（{@code SnowboardControl} 那条路），所以只有双板会出现这个症状。
+			//
+			// <b>顺手记下 S₀</b>：这里是 {@code aiStep} 的 HEAD，也就是 travel（地面摩擦 ×0.546）之前 ——
+			// 斜坡在 travel 之后才读速度，拿那个当 S₀ 会让按下刹车的第一 tick 先掉掉近一半。
+			// putIfAbsent：整段刹车只记第一次（松手 / 刹停时由斜坡或 startBrakeHold 清掉）。
+			BRAKE_ENTRY_CLIENT.putIfAbsent(id, motion.horizontalDistance());
+			return;
+		}
 		double speed = motion.horizontalDistance();
 		double braked = speed * BRAKE_DECAY;
 		if (braked <= BRAKE_STOP_SPEED) {
@@ -959,9 +1006,26 @@ public final class AlpineSkiControl {
 		}
 		boolean clientSide = entity.level().isClientSide();
 		table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide).put(entity.getId(), BRAKE_HOLD_TICKS);
+		// S₀ 用完了：斜坡已经走到 0，下一次按刹车要重新记（否则拿上一段的速度当基准）
+		BRAKE_ENTRY_CLIENT.remove(entity.getId());
 		Vec3 motion = entity.getDeltaMovement();
 		entity.setDeltaMovement(0.0D, motion.y, 0.0D);
 		entity.hurtMarked = true;
+	}
+
+	/**
+	 * <b>读「按下刹车那一刻的速度」</b>（格/tick；没有记录时返回 {@code 0}）。
+	 *
+	 * <p>唯一读者是客户端斜坡 {@code SkisClient#tickBrakeAfterTravel}（只对双板）：
+	 * 用它当 S₀ 而不是 travel 之后那个被摩擦吃掉一半的速度，见 {@link #BRAKE_ENTRY_CLIENT}。
+	 */
+	public static double brakeEntrySpeed(int entityId) {
+		return BRAKE_ENTRY_CLIENT.getOrDefault(entityId, 0.0D);
+	}
+
+	/** 忘掉「按下刹车那一刻的速度」（斜坡结束时由 {@code SkisClient#forgetBrakeRamp} 调）。 */
+	public static void forgetBrakeEntry(int entityId) {
+		BRAKE_ENTRY_CLIENT.remove(entityId);
 	}
 
 	/**
