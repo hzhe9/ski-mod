@@ -611,14 +611,13 @@ public final class SkiGlide {
 		boolean holding = AlpineSkiControl.isBrakeHolding(player);
 		boolean braking = AlpineSkiControl.isBrakingInput(player, keys);
 		if (holding || braking) {
-			// 线性减速 / 到 0 进保持段 / 保持段递减并锁 0 —— 全部走 AlpineSkiControl 那<b>唯一一份</b>
-			// （客户端在本机玩家上也跑同一份：{@code LocalPlayer#aiStep} HEAD，那一份才压得住本机速度）。
-			// 不再是指数 speed × 0.92 —— 那个在低速度时一两 tick 就归零，体感是「一减就瞬间到 0」。
-			// 数值一律取 AlpineSkiControl 的 getter，不许在这里写字面量。
-			// <b>客户端另有一份同数值的刹车</b>（{@code AlpineSkiControl#applyBrake}）：位置是客户端权威，
-			// 这一份是给其他玩家看 + 管动量账本的，光靠它压不住本机速度。
-			AlpineSkiControl.applyBrake(player, keys);
-			double braked = player.getDeltaMovement().horizontalDistance();
+			// <b>只记账，不写速度、不置 hurtMarked</b>（{@code AlpineSkiControl#brakeBookkeeping}）。
+			// 服务端手里那份 deltaMovement 不是玩家真实速度（移动包只 absMoveTo 位置、不写速度，
+			// 这里只剩服务端自己的 travel + 摩擦），刹车中往往已经 ≈ 0；旧写法在这份 ≈ 0 上判停、
+			// setDeltaMovement(0) + hurtMarked → 每 tick 一份 SetEntityMotion → 客户端 lerpMotion
+			// 整份覆盖，把客户端斜坡（S₀ × 0.95ⁿ）在 travel 之前抹成 0 —— 表现就是「一按刹车就停住」。
+			// 写权归客户端斜坡（{@code SkisClient#tickBrakeAfterTravel}），服务端只更新动量账本。
+			double braked = AlpineSkiControl.brakeBookkeeping(player, keys);
 			// 动量跟着刹车后的速度走（不再 max(momentum, speed) 托回）：刹车必须把「下落加速攒下的那一截」也吃掉，
 			// 否则刹到近 0 后动量托底又会按旧动量把速度写回来（卡在原地、松手就走）。
 			// 于是松手时 momentum ≈ 当前 speed，下面「speed < momentum 才托底」那条不会把速度抬高。

@@ -354,8 +354,9 @@ public final class AlpineSkiControl {
 	 * 过了才允许沿反方向起滑。
 	 *
 	 * <p><b>客户端 / 服务端各一张保持表</b>（{@link #BRAKE_HOLD_CLIENT} / {@link #BRAKE_HOLD_SERVER}）：
-	 * 两端各跑一遍 {@link #applyBrake}，各走各的保持段；服务端那份另由 {@code SkiGlide} 的
-	 * {@code applyMomentumSkis} 读同一套语义（{@link #isBrakeHolding}）。
+	 * 客户端那张由 {@link #applyBrake} 的保持段读写（唯一真正锁水平的写点）；服务端那张由
+	 * {@link #brakeBookkeeping} 维护 —— <b>只记账、不写速度、不置 {@code hurtMarked}</b>，
+	 * 因为服务端手里那份速度不是玩家真实速度（见 {@link #brakeBookkeeping}）。
 	 */
 	private static final int BRAKE_HOLD_TICKS = 8;
 
@@ -903,89 +904,132 @@ public final class AlpineSkiControl {
 	}
 
 	/**
-	 * <b>双板刹车（两端通用）</b>：按下即线性减速、掉多少留多少、松手维持当前速度。
+	 * <b>双板刹车（客户端）</b>：按下即减速、掉多少留多少、松手维持当前速度。
 	 *
-	 * <p><b>为什么两端各跑一遍</b>（与 {@link #alignVelocity} 同一条理由）：1.20.1 的玩家位置是
-	 * <b>客户端权威</b>，真正决定位移的是客户端自己的速度；服务端那份写入要靠 {@code hurtMarked} →
-	 * {@code ClientboundSetEntityMotionPacket} 才传得下去。只跑服务端时，客户端自己的速度没被持续压低，
-	 * 服务端的动量托底又把速度抬回去 —— 体感就是「只削掉一半速度、维持着往前滑，某一瞬间突然停甚至后退」。
-	 * 所以这条规则<b>两端各跑一次</b>，各写各端那张保持表（{@link #BRAKE_HOLD_CLIENT} / {@link #BRAKE_HOLD_SERVER}）。
+	 * <p><b>为什么速度只由客户端写</b>：1.20.1 的玩家位置是<b>客户端权威</b>，决定位移的是客户端自己的速度。
+	 * 服务端手里那份 {@code deltaMovement} 不是玩家真实速度 —— 它不接收客户端的移动包（
+	 * {@code ServerGamePacketListenerImpl} 只 {@code absMoveTo} 位置、不 {@code setDeltaMovement}），
+	 * 只按它自己的 {@code travel} + 摩擦衰减，刹车中的玩家那份往往已经 ≈ 0。服务端一旦用这份 ≈ 0 的速度判停
+	 * （{@code braked <= BRAKE_STOP_SPEED}），就会 {@code setDeltaMovement(0) + hurtMarked} →
+	 * {@code ClientboundSetEntityMotionPacket} → 客户端 {@code Entity#lerpMotion} <b>整份覆盖</b>，
+	 * 客户端斜坡每 tick 写下去的速度在下一 tick 的 {@code travel} 之前就被抹成 0 ——
+	 * 表现就是「一按刹车就停住」（单板没有这条服务端写 0 的路径，所以它正常）。
+	 *
+	 * <p>所以分工是：<b>客户端斜坡独占写权</b>（{@code SkisClient#tickBrakeAfterTravel}，
+	 * {@code S₀ × 0.95ⁿ}），服务端只跑 {@link #brakeBookkeeping} 记账。
 	 *
 	 * <p><b>三种情形</b>（<b>只服务双板</b>，单板直接返回）：
 	 * <ol>
 	 *   <li><b>保持段还没走完</b>：水平速度写 0（{@code y} 不动）、剩余 −1、返回 ——
 	 *       刹到停了之后锁 0 {@link #BRAKE_HOLD_TICKS} tick，期间按键不产生任何水平位移；</li>
 	 *   <li><b>这一 tick 是刹车按键</b>（{@link #isBrakingInput}，双向共用 0.05 口径）：
-	 *       水平速度按 {@code braked = max(0, speed − BRAKE_STEP)} 等比缩（<b>方向不翻、y 不动</b>）；
-	 *       {@code braked <= BRAKE_STOP_SPEED} 时水平写 0 并发 {@link #BRAKE_HOLD_TICKS} 的保持段；</li>
-	 *   <li><b>都不是</b>：什么都不做 —— 松手就<b>维持当前速度</b>，这里<b>不发任何补速 / 托底</b>
-	 *       （动量托底在 {@code SkiGlide.applyMomentum}，那一份已经把动量对齐到刹后的速度）。</li>
+	 *       只记下「按下那一刻」的速度 S₀（{@link #BRAKE_ENTRY_CLIENT}），<b>不写速度</b> ——
+	 *       减速交给 {@code SkisClient#tickBrakeAfterTravel} 的 {@code S₀ × 0.95ⁿ}；</li>
+	 *   <li><b>都不是</b>：什么都不做。</li>
 	 * </ol>
 	 *
 	 * <p><b>调用位置</b>：客户端在 {@code LocalPlayerJumpMixin} 的 {@code aiStep} HEAD（本机玩家）——
-	 * 必须在 {@link #alignVelocity} 之前、且在 {@code travel} 之前；服务端在
-	 * {@code SkiGlide.applyMomentumSkis}（同一套数值，另管动量账本）。
-	 * 客户端 <b>travel 之后</b>还有一份线性斜坡接管（{@code SkisClient#tickBrakeAfterTravel}）：
-	 * 原版 travel 会按输入推一把、再被地面摩擦吃掉大半，HEAD 写下去的值撑不住一整 tick。
+	 * 必须在 {@code travel} 之前（S₀ 要在摩擦之前取）。服务端<b>不再调本方法</b>，
+	 * 改调 {@link #brakeBookkeeping}（{@code SkiGlide.applyMomentumSkis}）。
 	 *
-	 * @param entity 穿板的玩家（两端都行，按 {@code level().isClientSide()} 选表）
+	 * @param entity 穿板的玩家（本方法只对客户端实体生效，服务端转 {@link #brakeBookkeeping}）
 	 * @param input  这一 tick 的按键；{@code null} 当作没按
 	 */
 	public static void applyBrake(Entity entity, SkiKeys input) {
 		if (SnowboardControl.isSnowboard(entity)) {
 			return;   // 只服务双板：单板的减速在 SnowboardControl / SkiGlide 的单板分支
 		}
-		boolean clientSide = entity.level().isClientSide();
-		IdMap<Integer> holds = table(BRAKE_HOLD_CLIENT, BRAKE_HOLD_SERVER, clientSide);
+		if (!entity.level().isClientSide()) {
+			// 服务端：<b>只记账、不写速度</b>。守卫放在这里而不是靠调用方记得别调 ——
+			// 任何一端误调都不会再往服务端速度里写 0、也不会再每 tick 发一份整份覆盖的 SetEntityMotion。
+			brakeBookkeeping(entity, input);
+			return;
+		}
 		int id = entity.getId();
 		Vec3 motion = entity.getDeltaMovement();
-		Integer hold = holds.get(id);
+		Integer hold = BRAKE_HOLD_CLIENT.get(id);
 		if (hold != null) {
 			// 保持段：水平锁 0、y 不动；剩余到 0 就放行（下一 tick 才允许反向起滑）
 			entity.setDeltaMovement(0.0D, motion.y, 0.0D);
 			entity.hurtMarked = true;
 			if (hold <= 1) {
-				holds.remove(id);
+				BRAKE_HOLD_CLIENT.remove(id);
 			} else {
-				holds.put(id, hold - 1);
+				BRAKE_HOLD_CLIENT.put(id, hold - 1);
 			}
 			return;
 		}
 		if (!isBrakingInput(entity, input)) {
 			return;   // 没按刹车键：松手维持当前速度（不补速、不托底）
 		}
-		if (clientSide) {
-			// ——— 客户端：本方法只留「保持段」+ 记下「按下那一刻」的速度 ———
-			// 斜坡是 {@code SkisClient#tickBrakeAfterTravel}（按 S₀ × {@link #brakeDecay()}^n 写，
-			// 与单板同一份代码、同一个 {@link #brakeDecay()}），所以客户端这一端只该由它写速度。
-			//
-			// <b>为什么不能在这里按「这一 tick 读到的速度」判衰减 / 判停</b>：1.20.1 的玩家位置与速度
-			// 是客户端权威，服务端每 tick 的 {@code hurtMarked} 会广播一份
-			// {@code ClientboundSetEntityMotionPacket}，而那是<b>整份覆盖</b>（{@code Entity#lerpMotion}）——
-			// 服务端手里那份水平速度是它自己 {@code travel} + 摩擦出来的 ~0，于是客户端随时可能读到一帧 0。
-			// 一旦在这里读到 0，`braked <= BRAKE_STOP_SPEED` 就成立：写 0 + 进 8 tick 保持段，
-			// 而 {@code tickBrakeAfterTravel} 看到保持段又会整段让路 —— 这一下就是「按 S 一下就停」。
-			// 单板没有保持段（{@code SnowboardControl} 那条路），所以只有双板会出现这个症状。
-			//
-			// <b>顺手记下 S₀</b>：这里是 {@code aiStep} 的 HEAD，也就是 travel（地面摩擦 ×0.546）之前 ——
-			// 斜坡在 travel 之后才读速度，拿那个当 S₀ 会让按下刹车的第一 tick 先掉掉近一半。
-			// putIfAbsent：整段刹车只记第一次（松手 / 刹停时由斜坡或 startBrakeHold 清掉）。
-			BRAKE_ENTRY_CLIENT.putIfAbsent(id, motion.horizontalDistance());
-			return;
+		// ——— 客户端：本方法只留「保持段」+ 记下「按下那一刻」的速度 ———
+		// 斜坡是 {@code SkisClient#tickBrakeAfterTravel}（按 S₀ × {@link #brakeDecay()}^n 写，
+		// 与单板同一份代码、同一个 {@link #brakeDecay()}），所以客户端这一端只该由它写速度。
+		//
+		// <b>为什么不能在这里按「这一 tick 读到的速度」判衰减 / 判停</b>：1.20.1 的玩家位置与速度
+		// 是客户端权威，服务端每 tick 的 {@code hurtMarked} 会广播一份
+		// {@code ClientboundSetEntityMotionPacket}，而那是<b>整份覆盖</b>（{@code Entity#lerpMotion}）——
+		// 服务端手里那份水平速度是它自己 {@code travel} + 摩擦出来的 ~0，于是客户端随时可能读到一帧 0。
+		// 一旦在这里读到 0，`braked <= BRAKE_STOP_SPEED` 就成立：写 0 + 进 8 tick 保持段，
+		// 而 {@code tickBrakeAfterTravel} 看到保持段又会整段让路 —— 这一下就是「按 S 一下就停」。
+		// 单板没有保持段（{@code SnowboardControl} 那条路），所以只有双板会出现这个症状。
+		//
+		// <b>顺手记下 S₀</b>：这里是 {@code aiStep} 的 HEAD，也就是 travel（地面摩擦 ×0.546）之前 ——
+		// 斜坡在 travel 之后才读速度，拿那个当 S₀ 会让按下刹车的第一 tick 先掉掉近一半。
+		// putIfAbsent：整段刹车只记第一次（松手 / 刹停时由斜坡或 startBrakeHold 清掉）。
+		BRAKE_ENTRY_CLIENT.putIfAbsent(id, motion.horizontalDistance());
+	}
+
+	/**
+	 * <b>服务端刹车记账</b>（只服务双板）：维护服务端那张保持表（{@link #BRAKE_HOLD_SERVER}），并返回
+	 * 「这一 tick 之后应有的水平速度」，供 {@code SkiGlide} 更新动量账本。
+	 *
+	 * <p><b>本方法绝不写 {@code deltaMovement}、绝不置 {@code hurtMarked}</b>，这是它与
+	 * {@link #applyBrake} 的唯一区别，也是「双板刹车一下就停」的修法所在：
+	 * <ul>
+	 *   <li>服务端的 {@code deltaMovement} 不是玩家真实速度：{@code ServerGamePacketListenerImpl}
+	 *       只把客户端上报的位置 {@code absMoveTo} 进来，<b>不写速度</b>，所以服务端那份速度只有它自己的
+	 *       {@code travel} + 摩擦在管，刹车中的玩家常常已经掉到 {@code ≤ BRAKE_STOP_SPEED}；</li>
+	 *   <li>服务端一旦 {@code hurtMarked}，{@code ServerEntity#sendChanges} 就发一份
+	 *       {@code ClientboundSetEntityMotionPacket}，客户端 {@code Entity#lerpMotion} <b>整份覆盖</b>
+	 *       三个分量（含水平）。客户端斜坡在 {@code aiStep} RETURN 写下的 S₀ × 0.95ⁿ 会在下一 tick 的
+	 *       {@code travel} <b>之前</b>被这份包抹成 0 —— 客户端这一 tick 位移为 0，看起来就是「一按就停」；</li>
+	 *   <li>于是服务端只留记账：<b>写权归客户端斜坡</b>（{@code SkisClient#tickBrakeAfterTravel}），
+	 *       服务端不广播、不覆盖，客户端算出来的速度就一直是它自己那一条 0.95ⁿ 曲线。</li>
+	 * </ul>
+	 * <p>保持表语义照旧：刹停（服务端视角的「已停」）后进 {@link #BRAKE_HOLD_TICKS} 的保持段，
+	 * 期间返回 0，让 {@link #isBrakeHolding} 的消费方（贴地对齐 / {@code SkiBoost}）在这段时间让路。
+	 *
+	 * @param entity 穿板的玩家（只在服务端调用；传客户端实体会走客户端表的语义，别这么用）
+	 * @param input  这一 tick 的按键；{@code null} 当作没按
+	 * @return 这一 tick 之后的水平速度（格/tick）：保持段 0、刹车中 {@code speed × BRAKE_DECAY}、
+	 *         没在刹就是当前速度
+	 */
+	public static double brakeBookkeeping(Entity entity, SkiKeys input) {
+		if (SnowboardControl.isSnowboard(entity)) {
+			return entity.getDeltaMovement().horizontalDistance();   // 单板不在这条路上
 		}
-		double speed = motion.horizontalDistance();
+		int id = entity.getId();
+		Integer hold = BRAKE_HOLD_SERVER.get(id);
+		if (hold != null) {
+			if (hold <= 1) {
+				BRAKE_HOLD_SERVER.remove(id);
+			} else {
+				BRAKE_HOLD_SERVER.put(id, hold - 1);
+			}
+			return 0.0D;   // 保持段：账面速度 0（<b>不</b>写进实体）
+		}
+		double speed = entity.getDeltaMovement().horizontalDistance();
+		if (!isBrakingInput(entity, input)) {
+			return speed;   // 没在刹：账面速度就是当前速度
+		}
 		double braked = speed * BRAKE_DECAY;
 		if (braked <= BRAKE_STOP_SPEED) {
-			// 已经停下：写 0 并进入保持段（速度几乎为 0 时 isBrakingInput 自然不成立，所以这里不会反复触发）
-			entity.setDeltaMovement(0.0D, motion.y, 0.0D);
-			entity.hurtMarked = true;
-			holds.put(id, BRAKE_HOLD_TICKS);
-			return;
+			// 服务端这份速度已经到「当 0」的门槛：只进保持段记账，<b>不再写 0 + hurtMarked 广播</b>
+			BRAKE_HOLD_SERVER.put(id, BRAKE_HOLD_TICKS);
+			return 0.0D;
 		}
-		// 线性减速：只按比例缩水平分量 —— 方向不翻、y 分量不动
-		double keep = braked / speed;
-		entity.setDeltaMovement(motion.x * keep, motion.y, motion.z * keep);
-		entity.hurtMarked = true;
+		return braked;   // 线性/比例减速只记账，实体速度由客户端斜坡独占
 	}
 
 	/**
