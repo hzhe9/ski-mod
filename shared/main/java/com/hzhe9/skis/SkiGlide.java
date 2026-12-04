@@ -7,11 +7,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import com.hzhe9.skis.util.SkiKeys;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -103,6 +105,21 @@ public final class SkiGlide {
 	 */
 	private static final IdMap<Double> PRE_STEP_HEIGHT = new IdMap<>();
 
+	/**
+	 * 玩家实体 id → <b>最近一次细雪检测</b>（结果 + 当时的 {@code gameTime} + 端 + {@code level}）。
+	 *
+	 * <p>存在理由与地形扫描同一份：同一 tick 里 {@code applyGravity} / {@code applyMomentum} /
+	 * {@code isOnSnowOrIce} / {@code isNearGroundForSpeed} / 客户端刹车判据会反复问「在不在细雪里」，
+	 * 而 {@link #computeInPowderSnow} 要按包围盒扫 2×N×2 格，不缓存就是同一份数据扫五六遍。
+	 * 复用条件是「{@code gameTime} 相等 且 同一端 且 同一个 {@code Level}」，清理点挂在
+	 * {@link #forgetPhysics}。
+	 */
+	private static final IdMap<CachedPowder> POWDER_SNOW = new IdMap<>();
+
+	/** {@link #POWDER_SNOW} 的缓存条目：细雪检测结果 + 当时 tick / 端 / level。 */
+	private record CachedPowder(long gameTime, boolean clientSide, Level level, boolean inPowderSnow) {
+	}
+
 	private SkiGlide() {
 	}
 
@@ -163,9 +180,14 @@ public final class SkiGlide {
 			// 陷进去 / 减速 / 视线遮挡全靠原版（{@code PowderSnowBlock} 的碰撞形状 + {@code entityInside}），
 			// 这里一条滑行物理都不跑：
 			// ① 台阶高度写回原值 —— 穿板时 1.0 的抬腿会把人直接迈到细雪方块顶面上（原版 0.6 迈不上去，
-			//    于是像原版那样陷进去），这是「被撑在雪面」最直接的原因；
+			//    于是像原版那样陷进去），这是「被撑在雪面」最直接的原因。1.20.1 没有
+			//    {@code Attributes.STEP_HEIGHT}，台阶高度走 {@code Entity#setMaxUpStep}，
+			//    所以「还原成进入前原值」就是 exitSkiAttributes：它把 enterSkiAttributes 记下的原值写回，
+			//    本段（细雪）期间不会重新抬到 1.0；离开细雪后 enterSkiAttributes 自然再抬一次。
 			// ② 动量 / 下落累计 / 撞墙计数全丢 —— 否则出细雪那一刻动量托底会把人从雪里弹出去；
 			// ③ 不做贴地对齐（{@link #isNearGroundForSpeed}）与速度回正 —— 见那两个方法的细雪旁路。
+			// ④ applyGravity / applyMomentum 里另有一份同一判据的早退（本方法若被别处绕过也成立）。
+			//    1.20.1 没有 {@code Attributes.GRAVITY}，「原版重力」＝ 不补那一份额外下坠。
 			exitSkiAttributes(player);
 			forgetPhysics(player.getId());
 			SnowboardControl.forget(player.getId(), false);
@@ -347,6 +369,12 @@ public final class SkiGlide {
 	 * 已回退到这条重力方案 —— 别再自作主张加贴地控制。）
 	 */
 	private static void applyGravity(ServerPlayer player) {
+		// 细雪 → 原版重力（倍数 1.0）：穿板那套「贴地更沉 / 空中更轻」都不该作用在细雪上，
+		// 否则要么沉得更快、要么飘在雪面上，都不是原版「陷进去」的手感。
+		// 1.20.1 没有 Attributes.GRAVITY，这里的「原版重力」＝ 一点额外下坠都不补（直接 return）。
+		if (isInPowderSnow(player)) {
+			return;
+		}
 		boolean board = SnowboardControl.isSnowboard(player);
 		boolean grounded = player.onGround();
 		// 贴地 → 随水平速度线性爬升的倍数（两板共用一条基准）；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.95）
@@ -475,6 +503,19 @@ public final class SkiGlide {
 	 */
 	private static void applyMomentum(ServerPlayer player) {
 		Integer id = player.getId();
+		// 细雪：动量账本整段停用。托底（下面 momentum = max(momentum, speed) 再按旧动量补速度）
+		// 会把原版「陷进细雪、每 tick 减速」的效果抵消掉；刹车保持段也不该在细雪里锁 0。
+		// 这里的账本直接丢掉，离开细雪后从当前速度重新攒；不写速度、不置 hurtMarked。
+		// 判据是 SkiGlide#isInPowderSnow（方块扫描 + 原版标志）：人踩在雪面上时原版标志是 false，
+		// 只用它会导致这段旁路永不触发（自锁）。
+		// （1.20.1 的刹车保持表在 AlpineSkiControl 里，由 tickPlayer 的细雪分支 forgetBody 清，不在这里动。）
+		if (isInPowderSnow(player)) {
+			MOMENTUM.remove(id);
+			HIT_TICKS.remove(id);
+			DASH.remove(id);
+			DASH_STEP.remove(id);
+			return;
+		}
 		Vec3 motion = player.getDeltaMovement();
 		double speed = motion.horizontalDistance();
 
@@ -809,6 +850,11 @@ public final class SkiGlide {
 
 	/** 雪面的便捷重载：用玩家自己的位置。 */
 	private static boolean isOnSnowOrIce(ServerPlayer player) {
+		// 细雪不算「滑在雪面上」：贴着细雪那 0.9 格高的外形量出来的「雪面距离」不能当踩雪，
+		// 否则穿板站在细雪里还会吃到雪面推进 / 落地判定（原版在细雪里是陷进去、被减速）。
+		if (isInPowderSnow(player)) {
+			return false;
+		}
 		return isOnSnowOrIce(player.level(), player.blockPosition());
 	}
 
@@ -820,6 +866,8 @@ public final class SkiGlide {
 		// 净落冲刺也要一起丢：脱板 / 断线之后不能再拿着上一段的速度
 		DASH.remove(id);
 		DASH_STEP.remove(id);
+		// 细雪检测同理：换维度 / 换世界 / 脱板之后不能拿旧结果（判据里另比 level 与 gameTime）
+		POWDER_SNOW.remove(id);
 	}
 
 	/**
@@ -924,30 +972,61 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * <b>穿板时人是不是在细雪（powder snow）里</b> —— 细雪旁路的唯一判据。
+	 * <b>穿板时人是不是在细雪（powder snow）里</b> —— 细雪旁路的唯一判据（原版标志 + 方块扫描，两者取或）。
 	 *
-	 * <p>用原版方块判断（{@code Blocks.POWDER_SNOW}），不看自造的方块表、也不看 1.20.1 里同名标志
-	 * 的具体实现（那是个每 tick 由 {@code Entity#checkInsideBlocks} 维护的瞬时值）。看三格：
-	 * <ul>
-	 *   <li><b>脚底那一格</b> —— 已经陷进去（原版正常状态）；</li>
-	 *   <li><b>脚底往下一格</b> —— 人还<b>站在细雪顶面</b>上（正是要修的那个症状）；</li>
-	 *   <li><b>脚底往上一格</b> —— 细雪没到膝盖以上、但脚已经埋进雪面。</li>
-	 * </ul>
-	 * 三个都查是为了「站在雪面上」和「已经陷进去」两种情况都能识别 —— 只查脚下那一格的话，
-	 * 一旦被撑到顶面（脚在细雪方块上方那一格）就判不出来，旁路形同虚设。
+	 * <p>为什么不能只读 {@code entity.isInPowderSnow}：那个标志只在「身体与细雪方块重叠」时为真
+	 * （1.20.1 是 {@code Entity#checkInsideBlocks} 每 tick 通过 {@code PowderSnowBlock#entityInside} 维护的
+	 * 瞬时值）。人站在雪面上（脚底正好在方块顶面、包围盒只擦边）时它是 <b>false</b>，而滑行代码恰恰在
+	 * 这个状态下不停写速度 / 置 {@code hurtMarked}，于是「用 isInPowderSnow 当旁路条件」会自锁：永远不触发。
 	 *
-	 * <p><b>不影响普通地面 / 普通雪块</b>：判据只有 {@code POWDER_SNOW} 这一个方块，普通雪块
-	 * （{@code minecraft:snow_block}）与雪层（{@code minecraft:snow}）都不命中。
+	 * <p>本判据按<b>包围盒</b>扫 {@link Blocks#POWDER_SNOW}：水平取包围盒覆盖的格、竖直取
+	 * {@code floor(脚底) − 1 … floor(头顶)}（脚底那格、脚下一格、脚上一格 + 身体高度都在内）。
+	 * 所以「脚底正踩在细雪方块顶面」也算在细雪里。只认 {@code minecraft:powder_snow} 方块，
+	 * 普通雪块 / 雪层 / 石面一律不算 —— 滑行手感不受影响。
+	 *
+	 * <p>结果按实体 id 缓存一 tick（{@link #POWDER_SNOW}），同一 tick 的多个消费方读同一份。
 	 */
 	public static boolean isInPowderSnow(Entity entity) {
 		if (entity == null) {
 			return false;
 		}
 		Level level = entity.level();
-		BlockPos feet = entity.blockPosition();
-		return level.getBlockState(feet).is(Blocks.POWDER_SNOW)
-				|| level.getBlockState(feet.below()).is(Blocks.POWDER_SNOW)
-				|| level.getBlockState(feet.above()).is(Blocks.POWDER_SNOW);
+		long gameTime = level.getGameTime();
+		boolean clientSide = level.isClientSide();
+		CachedPowder cached = POWDER_SNOW.get(entity.getId());
+		if (cached != null && cached.clientSide() == clientSide && cached.gameTime() == gameTime
+				&& cached.level() == level) {
+			return cached.inPowderSnow();
+		}
+		boolean inPowderSnow = computeInPowderSnow(level, entity);
+		POWDER_SNOW.put(entity.getId(), new CachedPowder(gameTime, clientSide, level, inPowderSnow));
+		return inPowderSnow;
+	}
+
+	/** {@link #isInPowderSnow} 的本体：原版标志优先，否则按包围盒扫方块。 */
+	private static boolean computeInPowderSnow(Level level, Entity entity) {
+		if (entity.isInPowderSnow) {
+			return true;   // 原版已经判成「身体在细雪内」：直接用，不再扫
+		}
+		AABB box = entity.getBoundingBox();
+		int minX = Mth.floor(box.minX);
+		int maxX = Mth.floor(box.maxX);
+		int minZ = Mth.floor(box.minZ);
+		int maxZ = Mth.floor(box.maxZ);
+		// 脚底那格再往下多扫一格：脚底正好贴在方块顶面时 floor(脚底) 已经是上面那格了
+		int minY = Mth.floor(box.minY) - 1;
+		int maxY = Mth.floor(box.maxY);
+		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+		for (int x = minX; x <= maxX; x++) {
+			for (int y = minY; y <= maxY; y++) {
+				for (int z = minZ; z <= maxZ; z++) {
+					if (level.getBlockState(cursor.set(x, y, z)).is(Blocks.POWDER_SNOW)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
