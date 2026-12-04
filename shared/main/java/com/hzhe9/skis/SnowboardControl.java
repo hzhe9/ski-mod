@@ -935,12 +935,6 @@ public final class SnowboardControl {
 		if (entity == null) {
 			return false;
 		}
-		// 细雪里不接管刹车：原版在细雪里就是「陷进去 + 减速」，接管了会把移动输入整份清零
-		// （{@code ClientInputMixin}），人反而卡在雪里动不了。
-		// 判据是 {@link SkiGlide#isInPowderSnow}（方块扫描 + 原版标志）：踩在雪面上时原版标志是 false。
-		if (SkiGlide.isInPowderSnow(entity)) {
-			return false;
-		}
 		double side = sideSign(input);
 		if (side == 0.0D) {
 			return false;
@@ -1106,9 +1100,6 @@ public final class SnowboardControl {
 	 * 所以「空中不改速度方向」这条规则完好 —— 只是不再把坡面抖动那几 tick 误判成空中。
 	 */
 	public static boolean isSpeedAlignable(Entity entity) {
-		if (SkiGlide.isInPowderSnow(entity)) {
-			return false;   // 细雪里按原版走：不做贴地对齐、不转速度（陷进去 / 减速交给原版）
-		}
 		if (entity.onGround()) {
 			return true;
 		}

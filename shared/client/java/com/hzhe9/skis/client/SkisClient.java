@@ -109,15 +109,12 @@ public class SkisClient {
 		// 重新穿板时按当时的视角重新起算（SkiViewSmoothing 内部还会按板块种类再判一次）。
 		LocalPlayer self = client.player;
 		// 台阶高度：穿板期间抬到 1 格（原版玩家 0.6，只有 0.5 的台阶能自动上去）
-		// 细雪里不抬：1.0 的抬腿会把人直接迈到 powder snow 方块顶面上（原版 0.6 迈不上去 → 陷进去），
-		// 所以细雪期间把它写回进入前的原值，出细雪再抬回来。
 		boolean skiActive = self != null && SkisMod.isSkiMotionActive(self);
-		boolean raisedStep = skiActive && !com.hzhe9.skis.SkiGlide.isInPowderSnow(self);
-		if (raisedStep && !clientStepPatched) {
+		if (skiActive && !clientStepPatched) {
 			clientStepBefore = self.maxUpStep();
 			self.setMaxUpStep(1.0F);
 			clientStepPatched = true;
-		} else if (!raisedStep && clientStepPatched) {
+		} else if (!skiActive && clientStepPatched) {
 			// 退出世界时 client.player 已为 null，不能用它还原；标志必须清，否则下一次进世界台阶不再抬升。
 			// （以前这里直接 self.setMaxUpStep(...)，退出世界那一 tick 必崩 —— 用户实测的错误报告。）
 			if (self != null) {
@@ -164,12 +161,10 @@ public class SkisClient {
 
 	/** 一个玩家：状态清理 → 本机空翻 / 落地 → 朝向（身体 + 头）。 */
 	private static void tickPlayerMotion(Player player, LocalPlayer self) {
-		if (!SkisMod.isSkiMotionActive(player) || com.hzhe9.skis.SkiGlide.isInPowderSnow(player)) {
+		if (!SkisMod.isSkiMotionActive(player)) {
 			// 没穿板 / 创造飞行 / 旁观：这一 tick 一条运动逻辑都不跑（速度方向、身体朝向、空翻 / 落地状态机），
 			// 本 tick 的残留状态整份清掉 —— 飞行期间不写速度、也不留半个状态机；
 			// 落地 / 退出飞行后下一 tick 判据自然为真，各表从零重新起算。
-			// <b>细雪（powder snow）同一条路</b>：陷进去 / 减速 / 视线遮挡按原版走，这里不写速度、
-			// 不做 carve、不写身体朝向（滑行的贴地对齐在 {@code SkiGlide.isNearGroundForSpeed} 里另有旁路）。
 			// 传 true ＝ 只清客户端那一端的表：单机里服务端与客户端共用 entity id，
 			// 客户端清表不能把服务端的失控 / 起跳冷却一起抹掉（见 SkiAir#forgetClient）。
 			SnowboardControl.forget(player.getId(), true);
@@ -469,11 +464,6 @@ public class SkisClient {
 		}
 		int id = self.getId();
 		if (!SkisMod.isSkiMotionActive(self)) {
-			forgetBrakeRamp(id);
-			return;
-		}
-		if (com.hzhe9.skis.SkiGlide.isInPowderSnow(self)) {
-			// 细雪里按原版走：斜坡状态丢掉、速度一笔不写（否则比例衰减会把原版的细雪减速盖掉）
 			forgetBrakeRamp(id);
 			return;
 		}

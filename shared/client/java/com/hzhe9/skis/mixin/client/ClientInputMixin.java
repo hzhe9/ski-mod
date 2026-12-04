@@ -91,11 +91,6 @@ public abstract class ClientInputMixin {
 		if (!SkisMod.isSkiMotionActive(player)) {
 			return;
 		}
-		// 细雪（powder snow）：输入一个字都不改 —— 陷进去 / 减速按原版走，
-		// 这里如果把 A / D 旋成「沿身体左右」，人会被按在雪面上横着推、永远沉不下去。
-		if (com.hzhe9.skis.SkiGlide.isInPowderSnow(player)) {
-			return;
-		}
 		// 读原版刚算完的向量（x ＝ 左右、y ＝ 前后，与 getMoveVector 同一口径）
 		float moveX = input.leftImpulse;
 		float moveY = input.forwardImpulse;

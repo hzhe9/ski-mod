@@ -869,12 +869,6 @@ public final class AlpineSkiControl {
 		if (input == null) {
 			return false;
 		}
-		// 细雪里一律不接管刹车（与单板同一口径 @ SnowboardControl#isBrakingInput）：
-		// 原版在细雪里就是「陷进去 + 减速」，接管了会把移动输入整份清零（ClientInputMixin），
-		// 人反而卡在雪里。判据是 SkiGlide#isInPowderSnow：踩在雪面上时原版标志是 false，只用它会自锁。
-		if (SkiGlide.isInPowderSnow(entity)) {
-			return false;
-		}
 		double along = bodyAxisAlignment(entity);
 		return (input.backward() && along > BRAKE_ALIGN_MIN)
 				|| (input.forward() && along < -BRAKE_ALIGN_MIN);
