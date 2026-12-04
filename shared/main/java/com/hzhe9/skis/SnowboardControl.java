@@ -941,17 +941,9 @@ public final class SnowboardControl {
 	 *
 	 * <p>与 {@code SkiGlide#applyMomentumSnowboard} 的刹车分支同一套判据（那边用动量账本结算，
 	 * 这边给客户端 travel 之后的斜坡接管用）。
-	 *
-	 * <p><b>细雪里一律返回 false</b>：穿板进细雪按原版走（陷进去 + 被减速），这条路径不接管速度。
 	 */
 	public static boolean isBrakingInput(Entity entity, Input input, boolean clientSide) {
 		if (entity == null) {
-			return false;
-		}
-		// 细雪里不接管刹车：原版在细雪里就是「陷进去 + 减速」，接管了会把移动输入整份清零
-		// （{@code ClientInputMixin}），人反而卡在雪里动不了。
-		// 判据是 {@link SkiGlide#isInPowderSnow}（方块扫描 + 原版标志）：踩在雪面上时原版标志是 false。
-		if (SkiGlide.isInPowderSnow(entity)) {
 			return false;
 		}
 		double side = sideSign(input);

@@ -14,9 +14,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -153,15 +151,6 @@ public final class SkiGlide {
 	 * 而不是每 tick 覆盖）。脱板时把记下来的原值写回去，而不是写死 0.6 / 默认值 —— 见 {@link #enterSkiAttributes}。
 	 */
 	private static final IdMap<Double> PRE_STEP_HEIGHT = new IdMap<>();
-	/**
-	 * 玩家实体 id → <b>当前这一格台阶高度是不是「细雪里还原后的原版值」</b>（{@code true} = 已按原值写过）。
-	 *
-	 * <p>细雪里要把 {@code STEP_HEIGHT} 从穿板时的 {@link #SKI_STEP_HEIGHT}（1.0）还原成进入前的原值
-	 * （玩家 0.6）：1.0 的台阶高度本身就是「人能一步踩上雪面」的那条通道之一，细雪里必须按原版走。
-	 * 只在<b>状态翻转那一 tick</b>写一次（进入细雪 / 离开细雪），不每 tick 覆盖属性 ——
-	 * 与 {@link #APPLIED_GRAVITY} 同一条口径。
-	 */
-	private static final IdMap<Boolean> POWDER_STEP_HEIGHT = new IdMap<>();
 	/** 玩家实体 id → <b>进入穿板状态前</b> {@code GRAVITY} 的 base 值（脱板还原用）。 */
 	private static final IdMap<Double> PRE_GRAVITY = new IdMap<>();
 	/** 玩家实体 id → 上一次真正写进 {@code GRAVITY} 的 base 值（值没变就不重写，避免抹掉别人的修改）。 */
@@ -180,17 +169,6 @@ public final class SkiGlide {
 	 * 清理点就挂在 {@link #forgetPhysics}（脱板 / 断线 / 换世界的既有入口），不另开一处。
 	 */
 	private static final IdMap<CachedScan> GROUND_SCAN = new IdMap<>();
-
-	/**
-	 * 玩家实体 id → <b>最近一次细雪检测</b>（结果 + 当时的 {@code gameTime} + 端 + {@code level}）。
-	 *
-	 * <p>存在理由与 {@link #GROUND_SCAN} 相同：同一 tick 里 {@code applyGravity} / {@code applyMomentum} /
-	 * {@code isOnSnow} / {@code isNearGroundForSpeed} / 客户端刹车判据会反复问「在不在细雪里」，
-	 * 而 {@link #computeInPowderSnow} 要按包围盒扫最多 2×4×2 格，不缓存就是同一份数据扫五六遍。
-	 * 复用条件同样是「{@code gameTime} 相等 且 同一端 且 同一个 {@code Level}」，清理点也挂在
-	 * {@link #forgetPhysics}。
-	 */
-	private static final IdMap<CachedPowder> POWDER_SNOW = new IdMap<>();
 
 	/**
 	 * <b>一次地形扫描的结果</b>（{@link #scanGround}）：<b>三个消费方读同一份数据</b>，只是各比各的阈值 ——
@@ -218,10 +196,6 @@ public final class SkiGlide {
 
 	/** {@link #GROUND_SCAN} 的缓存条目：结果 + 当时的 tick / 端 / level（复用条件见那张表的注释）。 */
 	private record CachedScan(long gameTime, boolean clientSide, Level level, GroundScan scan) {
-	}
-
-	/** {@link #POWDER_SNOW} 的缓存条目：细雪检测结果 + 当时 tick / 端 / level。 */
-	private record CachedPowder(long gameTime, boolean clientSide, Level level, boolean inPowderSnow) {
 	}
 
 	private SkiGlide() {
@@ -289,8 +263,6 @@ public final class SkiGlide {
 		}
 		// 穿板时能直接滑上 1 格高的地面（原版玩家只能上 0.6 格）：只在进入穿板状态那一 tick 写一次
 		enterSkiAttributes(player);
-		// 细雪里把台阶高度还原成进入前的原值（0.6），离开细雪再写回 1.0 —— 只在翻转那一 tick 写
-		applyStepHeight(player);
 		applyGravity(player);   // 穿板时重力 ×倍数（单板 / 双板各一份，见 SnowboardControl / AlpineSkiControl）
 		trackDescent(player);
 		applyMomentum(player);
@@ -422,33 +394,6 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * <b>细雪里的台阶高度</b>：在细雪里把 {@code STEP_HEIGHT} 还原成进入穿板前的原值
-	 * （玩家默认 0.6），离开细雪再写回 {@link #SKI_STEP_HEIGHT}（1.0）。
-	 *
-	 * <p>为什么细雪里必须还原：穿板时 1.0 的台阶高度是为了「一步滑上 1 格地面」；在细雪里它会让
-	 * 玩家在雪面边缘被<b>台阶抬升</b>托一下，配合其它每 tick 写速度的分支，人就停在雪面上不陷进去。
-	 * 原版玩家在细雪里是 0.6 —— 这里照着还原，原版重力才把人带下去。
-	 *
-	 * <p>只在<b>状态翻转那一 tick</b>写（{@link #POWDER_STEP_HEIGHT} 记当前状态），不每 tick 覆盖；
-	 * 脱板时 {@link #exitSkiAttributes} 会把原值写回并清掉这张表。
-	 */
-	private static void applyStepHeight(ServerPlayer player) {
-		Integer id = player.getId();
-		Double original = PRE_STEP_HEIGHT.get(id);
-		AttributeInstance step = player.getAttribute(Attributes.STEP_HEIGHT);
-		if (original == null || step == null) {
-			return;
-		}
-		boolean powder = isInPowderSnow(player);
-		Boolean applied = POWDER_STEP_HEIGHT.get(id);
-		if (applied != null && applied == powder) {
-			return;   // 状态没翻转：不写（避免每 tick 覆盖属性）
-		}
-		step.setBaseValue(powder ? original : SKI_STEP_HEIGHT);
-		POWDER_STEP_HEIGHT.put(id, powder);
-	}
-
-	/**
 	 * <b>穿板状态结束</b>（离开边沿，每段只跑一次）：把 {@link #enterSkiAttributes} 记下的原值写回去。
 	 *
 	 * <p>没记过（这一段根本没穿板 / 已经还原过）就什么都不写 —— 不再对全场玩家每 tick 无条件
@@ -456,7 +401,6 @@ public final class SkiGlide {
 	 */
 	private static void exitSkiAttributes(ServerPlayer player) {
 		Integer id = player.getId();
-		POWDER_STEP_HEIGHT.remove(id);   // 台阶高度的「细雪还原」状态：脱板这一段结束，下次穿板重新判
 		Double previousStep = PRE_STEP_HEIGHT.remove(id);
 		if (previousStep != null) {
 			AttributeInstance step = player.getAttribute(Attributes.STEP_HEIGHT);
@@ -499,8 +443,6 @@ public final class SkiGlide {
 	 * {@link AlpineSkiControl#maxSpeed()}（0.85），所以快滑贴地更沉、慢滑不砸。</li>
 	 * <li><b>腾空</b>（跳跃 / 坠落）：各板自己的 {@code AIR_GRAVITY_MULTIPLIER}（两板 <b>0.95</b> = 0.076 格/tick²），
 	 * 比原版轻一点 —— 空中飘一点、滞空更长。</li>
-	 * <li><b>细雪</b>（{@code player.isInPowderSnow}）：<b>原版重力</b>（倍数 1.0）—— 陷进细雪是原版行为，
-	 * 穿板那两档都不该作用在它上面。</li>
 	 * </ul>
 	 *
 	 * <p><b>只在值真的变了的时候写</b>（换档 / 换板 / 速度变化超过 {@link #GRAVITY_WRITE_EPSILON}）：
@@ -522,13 +464,9 @@ public final class SkiGlide {
 		boolean board = SnowboardControl.isSnowboard(player);
 		boolean grounded = player.onGround();
 		// 贴地 → 随水平速度线性爬升的倍数（两板共用一条基准）；腾空 → 该板的 AIR_GRAVITY_MULTIPLIER（两板 0.95）
-		// 细雪 → 原版重力（倍数 1.0）：穿板那套「贴地更沉 / 空中更轻」都不该作用在细雪上，
-		// 否则要么沉得更快、要么飘在雪面上，都不是原版「陷进去」的手感。
-		double multiplier = isInPowderSnow(player)
-				? 1.0D
-				: (grounded
-						? groundGravityMultiplier(player.getDeltaMovement().horizontalDistance())
-						: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier()));
+		double multiplier = grounded
+				? groundGravityMultiplier(player.getDeltaMovement().horizontalDistance())
+				: (board ? SnowboardControl.airGravityMultiplier() : AlpineSkiControl.airGravityMultiplier());
 		double value = Attributes.GRAVITY.value().getDefaultValue() * multiplier;
 		Double applied = APPLIED_GRAVITY.get(player.getId());
 		if (applied != null && Math.abs(applied - value) <= GRAVITY_WRITE_EPSILON) {
@@ -724,17 +662,6 @@ public final class SkiGlide {
 		Integer id = player.getId();
 		Vec3 motion = player.getDeltaMovement();
 		double speed = motion.horizontalDistance();
-
-		// 细雪：动量账本整段停用。托底（下面 momentum = max(momentum, speed) 再按旧动量补速度）
-		// 会把原版「陷进细雪、每 tick ×0.9 减速」的效果抵消掉；刹车保持段也不该在细雪里锁 0。
-		// 这里的账本直接丢掉，离开细雪后从当前速度重新攒。
-		// 判据是 SkiGlide#isInPowderSnow（方块扫描 + 原版标志）：人踩在雪面上时原版标志是 false，
-		// 只用它会导致这段旁路永不触发（自锁）。
-		if (isInPowderSnow(player)) {
-			MOMENTUM.remove(id);
-			BRAKE_HOLD.remove(id);
-			return;
-		}
 
 		// 撞墙累计（两板共用这条物理骨架）：撞一下 +1、不撞清零。
 		// 单 tick 就砍半会把「坡面上蹭一下」当成撞墙 —— 起弯时速度被清零一半，整段弯再也回不来。
@@ -1027,61 +954,6 @@ public final class SkiGlide {
 	}
 
 	/**
-	 * <b>「在细雪里」的唯一判据</b>（原版标志 + 方块扫描，两者取或）。
-	 *
-	 * <p>为什么不能只读 {@code entity.isInPowderSnow}：那个标志只在「身体与细雪方块重叠」时为真
-	 * （{@code PowderSnowBlock#entityInside} 走 {@code InsideBlockEffectType.FREEZE}）。人站在雪面上
-	 * （脚底正好在方块顶面、包围盒只擦边）时它是 <b>false</b>，而滑行代码恰恰在这个状态下不停写速度 /
-	 * 置 {@code hurtMarked}，于是「用 isInPowderSnow 当旁路条件」会自锁：永远不触发。
-	 *
-	 * <p>本判据按<b>包围盒</b>扫 {@link Blocks#POWDER_SNOW}：水平取包围盒覆盖的格、竖直取
-	 * {@code floor(脚底) − 1 … floor(头顶)}（脚底那格、脚下一格、脚上一格 + 身体高度都在内）。
-	 * 所以「脚底正踩在细雪方块顶面」也算在细雪里。只认 {@code minecraft:powder_snow} 方块，
-	 * 普通雪块 / 雪层 / 石面一律不算 —— 滑行手感不受影响。
-	 *
-	 * <p>结果按实体 id 缓存一 tick（{@link #POWDER_SNOW}），同一 tick 的多个消费方读同一份。
-	 */
-	public static boolean isInPowderSnow(Entity entity) {
-		Level level = entity.level();
-		long gameTime = level.getGameTime();
-		boolean clientSide = level.isClientSide();
-		CachedPowder cached = POWDER_SNOW.get(entity.getId());
-		if (cached != null && cached.clientSide() == clientSide && cached.gameTime() == gameTime
-				&& cached.level() == level) {
-			return cached.inPowderSnow();
-		}
-		boolean inPowderSnow = computeInPowderSnow(level, entity);
-		POWDER_SNOW.put(entity.getId(), new CachedPowder(gameTime, clientSide, level, inPowderSnow));
-		return inPowderSnow;
-	}
-
-	/** {@link #isInPowderSnow} 的本体：原版标志优先，否则按包围盒扫方块。 */
-	private static boolean computeInPowderSnow(Level level, Entity entity) {
-		if (entity.isInPowderSnow) {
-			return true;   // 原版已经判成「身体在细雪内」：直接用，不再扫
-		}
-		AABB box = entity.getBoundingBox();
-		int minX = Mth.floor(box.minX);
-		int maxX = Mth.floor(box.maxX);
-		int minZ = Mth.floor(box.minZ);
-		int maxZ = Mth.floor(box.maxZ);
-		// 脚底那格再往下多扫一格：脚底正好贴在方块顶面时 floor(脚底) 已经是上面那格了
-		int minY = Mth.floor(box.minY) - 1;
-		int maxY = Mth.floor(box.maxY);
-		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-		for (int x = minX; x <= maxX; x++) {
-			for (int y = minY; y <= maxY; y++) {
-				for (int z = minZ; z <= maxZ; z++) {
-					if (level.getBlockState(cursor.set(x, y, z)).is(Blocks.POWDER_SNOW)) {
-						return true;
-					}
-				}
-			}
-		}
-		return false;
-	}
-
-	/**
 	 * <b>脚底踩在雪面上</b>（雪面推进 {@link #glidePush} 与落地闷响
 	 * {@code client/GlideAudioGate#isBoardedOnSnow} 共用这一条）：只认雪（{@link BlockTags#SNOW}，
 	 * 冰按普通地面处理 —— 没有雪面推进 / 免摔伤 / 滑行音 / 扬雪）。
@@ -1093,11 +965,6 @@ public final class SkiGlide {
 	 * 「离雪面多近」现在是同一个测量出来的两个阈值，不会再出现一处说踩在雪上、另一处说离地很远。
 	 */
 	public static boolean isOnSnow(Entity entity) {
-		// 细雪不算「滑在雪面上」：贴着细雪那 0.9 格高的外形量出来的「雪面距离」不能当踩雪，
-		// 否则穿板站在细雪里还会吃到雪面推进 / 落地判定（原版在细雪里是陷进去、被减速）。
-		if (isInPowderSnow(entity)) {
-			return false;
-		}
 		return scanGround(entity).snowGap() <= SNOW_TOUCH_GAP;
 	}
 
@@ -1226,7 +1093,6 @@ public final class SkiGlide {
 	 *
 	 * <p>判据（按顺序）：
 	 * <ol>
-	 *   <li>{@code entity.isInPowderSnow} → <b>不能</b>（细雪里按原版：陷进去、被减速，不做任何贴地对齐）；</li>
 	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
 	 *   <li>否则：{@link GroundScan#terrainGap()}（{@link #scanGround} 量出来的<b>任意地表</b>距离，
 	 *       中心列 + 3×3 邻列里最高的那个顶面）≤ {@link SnowboardControl#NEAR_GROUND_RANGE}（现 1.5 格）
@@ -1243,12 +1109,6 @@ public final class SkiGlide {
 	 * 与滑行音 / 扬雪的区别只在<b>阈值</b>与<b>要不要只认雪</b>，测量本身是同一份数据。
 	 */
 	public static boolean isNearGroundForSpeed(Entity entity) {
-		// 细雪：整段让位给原版 —— 细雪里没有「贴地滑行」，那层雪面不是地面。
-		// 这里一票否决，单板 alignCarveHeading / applyCarve 与双板 canAlignOnGround 全部跟着失效
-		// （它们只认这一个判据，不另写第二份），连 NEAR_GROUND_RANGE 那条 1.5 格容差也一并绕开。
-		if (isInPowderSnow(entity)) {
-			return false;
-		}
 		if (entity.onGround()) {
 			return true;
 		}
@@ -1337,8 +1197,6 @@ public final class SkiGlide {
 		LAST_Y.remove(id);
 		// 上一次扫描（含 gameTime / level）也一起丢：脱板 / 断线 / 换世界之后，旧结果既没用也可能对不上新 level
 		GROUND_SCAN.remove(id);
-		// 细雪检测同理：换维度 / 换世界之后不能拿旧结果
-		POWDER_SNOW.remove(id);
 		DESCEND_ACCUM.remove(id);
 		MOMENTUM.remove(id);
 		HIT_TICKS.remove(id);
@@ -1358,7 +1216,6 @@ public final class SkiGlide {
 	private static void forgetPlayer(int id) {
 		forgetPhysics(id);
 		PRE_STEP_HEIGHT.remove(id);
-		POWDER_STEP_HEIGHT.remove(id);
 		PRE_GRAVITY.remove(id);
 		APPLIED_GRAVITY.remove(id);
 	}
