@@ -18,7 +18,7 @@ import com.hzhe9.skis.platform.SkiPlatforms;
  *   <tr><td>{@code viewFollowsSteering}</td><td>{@code true}</td><td>双板 / 单板按 A / D 转身时视角是否跟着转
  *       （{@code client/SkisClient} 只在开的时候才调 {@code SkiViewSmoothing#noteBodyInputTurn}；
  *       第三人称不限位、第一人称 ±120° 的限位逻辑与它无关，照旧生效）</td></tr>
- *   <tr><td>{@code flipReward}</td><td>{@code true}</td><td>空翻净落是否给奖励（倍率 1.3、3 秒褪掉）</td></tr>
+ *   <tr><td>{@code flipReward}</td><td>{@code true}</td><td>空翻净落是否给奖励（倍率 1.3、2 秒褪掉）</td></tr>
  *   <tr><td>{@code flipPenalty}</td><td>{@code true}</td><td>空翻摔倒是否降速 / 扣血</td></tr>
  * </table>
  *
