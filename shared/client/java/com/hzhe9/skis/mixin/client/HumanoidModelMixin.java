@@ -131,9 +131,6 @@ public abstract class HumanoidModelMixin {
 	private static final float SHOULDER_Y = 2.0F;
 	/** 腰线高度（模型 y=12）：躯干的下沿＝髋，腿上端的起点。 */
 	private static final float WAIST_Y = 12.0F;
-	/** 探针：站姿注入第一次真的跑到时打一行日志（排「注入没生效」用，保留无害）。 */
-	@Unique
-	private static boolean skis$stanceProbed;
 
 	@Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at = @At("TAIL"))
 	private void skis$applyGlideStance(LivingEntity entity, float limbSwing, float limbSwingAmount,
@@ -141,10 +138,6 @@ public abstract class HumanoidModelMixin {
 		HumanoidModel<?> self = (HumanoidModel<?>) (Object) this;
 		LivingEntity living = entity;
 
-		if (!this.skis$stanceProbed) {
-			this.skis$stanceProbed = true;
-			SkisMod.LOGGER.info("[skis] 站姿注入已生效（setupAnim 命中），穿板={}", SkisMod.isSkiFeet(living.getItemBySlot(EquipmentSlot.FEET)));
-		}
 		boolean stance = SkisMod.isSkiFeet(living.getItemBySlot(EquipmentSlot.FEET))
 				&& !living.isVisuallySwimming() && !living.isFallFlying() && !living.isPassenger();
 		// 空中站姿的混合系数（0 = 地面、1 = 空中）：只查客户端那张表，一次 map 查询、null 安全。
