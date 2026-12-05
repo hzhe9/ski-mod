@@ -9,7 +9,7 @@
 		"PlayerGlideMixin",
 		"LivingEntityClimbMixin",
 		"EntitySwimMixin",
-		"PowderSnowBlockMixin"
+		"PowderSnowWalkMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

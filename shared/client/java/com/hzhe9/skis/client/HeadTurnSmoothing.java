@@ -112,8 +112,7 @@ public final class HeadTurnSmoothing {
 		// 不参与扭头步进）。
 		float followDelta = Mth.wrapDegrees(target - state.angle);
 		boolean viewInsideLimit = Math.abs(viewOffset) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES;
-		if (!state.sweeping && viewInsideLimit
-				&& Math.abs(followDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
+		if (!state.sweeping && viewInsideLimit && Math.abs(followDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
 			// ——— 普通跟随：1:1 等于旧值（逐字一致，不加任何滞后）———
 			state.angle = target;
 			return target;

@@ -463,8 +463,7 @@ public final class SkiAir {
 		}
 		Vec3 motion = player.getDeltaMovement();
 		player.setDeltaMovement(motion.x, tuning.jumpPower(motion.horizontalDistance()), motion.z);
-		player.hurtMarked = true;                               // 把这份速度同步出去（不 setPos）
-		player.hurtMarked = true;                                // 原版 jumpFromGround 也这么写：本 tick 末重算碰撞/同步
+		player.hurtMarked = true;                               // 把这份速度同步出去（原版 jumpFromGround 同样置位，不 setPos）
 		state.jumpBufferTicks = 0;
 		state.jumpCooldownTicks = tuning.jumpCooldownTicks();
 		state.coyoteTicks = 0;
