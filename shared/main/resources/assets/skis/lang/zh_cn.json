@@ -14,11 +14,11 @@
   "item.skis.snowboard.brushed": "拉丝单板",
   "item.skis.snowboard.neon": "霓虹单板",
   "item.skis.snowboard.leopard": "豹纹单板",
+  "itemGroup.skis": "滑雪装备",
+  "message.skis.no_riding": "穿着滑雪板不能骑乘",
   "skis.config.view_follows_steering": "视角跟随转向",
   "skis.config.flip_reward": "空翻成功奖励",
   "skis.config.flip_penalty": "空翻失败惩罚",
   "skis.config.on": "开",
-  "skis.config.off": "关",
-  "itemGroup.skis": "滑雪装备",
-  "message.skis.no_riding": "穿着滑雪板不能骑乘"
+  "skis.config.off": "关"
 }
