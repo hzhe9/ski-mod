@@ -442,8 +442,6 @@ public class SkisClient {
 		BRAKE_RAMP_DIR.remove(id);
 		BRAKE_RAMP_SPEED.remove(id);
 		BRAKE_RAMP_TICKS.remove(id);
-		// 双板：「按下那一刻的速度」与斜坡同生同死 —— 留着它下一次按刹车会拿上一段的基准
-		AlpineSkiControl.forgetBrakeEntry(id);
 	}
 
 	/**
@@ -482,17 +480,9 @@ public class SkisClient {
 				? SnowboardControl.isBrakingInput(self, keys, true)
 				: AlpineSkiControl.isBrakingInput(self, keys);
 		if (!braking) {
-			// 没在刹：只清状态，不写速度（松手就停在当前这个值）。
-			// <b>例外（双板）</b>：按键还按着、斜坡已经起过步 —— {@code isBrakingInput} 里的「同向度」
-			// 是拿<b>当前速度</b>算的，速度被服务端的 0 速度回声（SetEntityMotion 整份覆盖）写成 0 的那一 tick
-			// 它会翻假；这时把 S₀ 丢掉就等于从 0 重新起算，下一 tick 看上去就是「一下就停」。
-			// 按键没松就按同一条斜坡继续走（走到 0 自然交给保持段）。
-			boolean keepRamp = !board && BRAKE_RAMP_DIR.containsKey(id)
-					&& AlpineSkiControl.isBrakeKeyHeld(keys);
-			if (!keepRamp) {
-				forgetBrakeRamp(id);
-				return;
-			}
+			// 没在刹：只清状态，不写速度（松手就停在当前这个值）
+			forgetBrakeRamp(id);
+			return;
 		}
 		Vec3 dir = BRAKE_RAMP_DIR.get(id);
 		double s0;
@@ -500,15 +490,10 @@ public class SkisClient {
 		if (dir == null) {
 			// 首次进入：记下这一刻的水平方向与 S₀（n 从 0 起）
 			double speed = motion.horizontalDistance();
+			// S₀ 取 travel 之后本 tick 的速度：26.2 起刹车的减速只在 aiStep HEAD 那一份
+			// （applyBrake）里做，这里只是「已刹到 0 之后交给保持段」的那条尾巴，不再单独记按下那一刻的
+			// 基准速度（26.2 已删除 BRAKE_ENTRY_CLIENT）。双板保底取「动量大」的那份见下方 max。
 			double mag = speed;
-			// 双板：S₀ 取「按下那一刻」的速度（applyBrake 在 aiStep HEAD / travel 之前记的）——
-			// 这里读到的 motion 已经被 travel 的地面摩擦乘过 ≈0.546，拿它当基准会让第一 tick 先掉掉近一半
-			if (!board) {
-				double entry = AlpineSkiControl.brakeEntrySpeed(id);
-				if (entry > 1.0E-6D) {
-					speed = entry;
-				}
-			}
 			dir = mag > 1.0E-6D ? new Vec3(motion.x / mag, 0.0D, motion.z / mag) : Vec3.ZERO;
 			s0 = speed;
 			n = 0;

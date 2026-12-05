@@ -66,8 +66,8 @@ public final class SkiBoost {
 			// 理由：下面这一段是按「右键那一刻的速度」from 写回 —— from + (peak − from) × (1 − progress)^CURVE，
 			// 一旦刹车把速度降到 0，它下一 tick 又会照旧按旧 from 写回去（用户实测的「按 S 停住、松手又回原速」）。
 			// 所以一进刹车就丢掉状态、不再写任何速度（想再冲就重新右键，从那时的新速度起算）。
-			// 1.20.1 的服务端没有 getLastClientInput，按键快照由客户端每 tick 上报（{@link PlayerInput#get}）。
 			if (AlpineSkiControl.isBrakingInput(player, PlayerInput.get(player))
+					|| SkiGlide.isHoldingBrake(player.getId())
 					|| AlpineSkiControl.isBrakeHolding(player)) {
 				PENDING.remove(player.getId());
 				ACTIVE.remove(player.getId());

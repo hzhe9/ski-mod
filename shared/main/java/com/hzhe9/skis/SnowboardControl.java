@@ -21,13 +21,14 @@ import net.minecraft.world.phys.Vec3;
  *       {@code EntityTiltMixin}），相机位置也跟着（{@code CameraTiltMixin}）；倾斜是<b>渐进</b>的
  *       （{@link #tickTilt}）而不是瞬间跳到位。只改姿态，<b>不给推进</b>。</li>
  *   <li><b>carve</b>：A / D 侧压 → 身体朝向持续转（{@link #applyCarve}）＋ 速度方向跟着转同样的角度；
- *       固定半径 {@link #TURN_RADIUS_BLOCKS} 5 格 → 满速算出 11.54°/tick、夹到
+ *       固定半径 {@link #TURN_RADIUS_BLOCKS} 2.5 格 → 满速算出 23.08°/tick、夹到
  *       {@link #TURN_MAX_DEGREES_PER_TICK} <b>16.0°/tick</b>（下限 {@link #TURN_MIN_DEGREES_PER_TICK} 3.0）；
  *       没按 A / D 但已经在滑时，光前 / 后倾也会转（后倾＝后刃，方向相反），摆动上限
  *       {@link #VEER_MAX_DEGREES} 6.4°/tick。W / S 只转向、<b>不加力</b>。</li>
- *   <li><b>速度方向自动回正</b>：只要处于<b>可改速度方向</b>的状态（贴地，或脚底 1.0 格内有方块且
- *       {@code vy ≤ 0} —— 见 {@link #isSpeedAlignable}），水平速度方向每 tick 朝<b>板轴</b>
- *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0°/tick, |本 tick 身体转角|)} 掰，
+ *   <li><b>速度方向自动回正</b>：只要处于<b>可改速度方向</b>的状态（贴地，或脚底往下
+ *       {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有方块且 {@code vy ≤ 0} —— 见 {@link #isSpeedAlignable}），
+ *       水平速度方向每 tick 朝<b>板轴</b>
+ *       （身体左右轴，也就是单板真正的行进方向）按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0°/tick, |本 tick 身体转角|)} 掰，
  *       硬上限 45°，见 {@link #alignCarveHeading} —— 不需要在 carve 里，也没有「入弯基准」这种状态。
  *       起跳上升段 / 真腾空 / 长距离坠落速度方向一点不动（身体 / 模型照转），落地后才开始追 ——
  *       与双板同一条口径（基准步长各用各的常量，单板这边是 {@link #ALIGN_BASE_DEGREES_PER_TICK}）。</li>
@@ -39,16 +40,16 @@ import net.minecraft.world.phys.Vec3;
  * <b>180° 与 0° 在这个表示法里不可区分</b>。空中转板时 {@code BODY_YAW} 照常累加（没有 clamp）、
  * 第三人称 F5 下模型会一直转，但超过 90° 之后「往哪一侧落」这件事已经由符号决定了 —— 也就是说
  * <b>≥90° 的空中旋转在视觉上表现为转到极限，因为板轴是有符号轴</b>，这与限位无关（视角本来就<b>不</b>限位，
- * 头模型的 ±{@link #HEAD_MODEL_LIMIT_DEGREES} 120° 夹的只是模型）。
+ * 头模型 / 第一人称视角的 ±{@link #HEAD_MODEL_LIMIT_DEGREES} 120° 夹的只是模型与第一人称镜头）。
  * 不要为了让「>90° 有意义」去掉符号 —— 那会废掉速度回正的方向（{@link #boardSide} /
  * {@link #alignCarveHeading}）与越肩视角下的头偏角方向（{@link #headSide}，头正对滑行方向那一侧）。
  *
- * <p><b>视角与头模型是两件事（本轮 III）</b>：单板<b>没有视角限位</b>（{@code client/SkiViewSmoothing} 第三人称
- * 不夹 —— 鼠标能转满一圈，背后也能看），但<b>头模型（渲染出来的那颗头）相对身体朝向硬夹在
- * ±{@link #HEAD_MODEL_LIMIT_DEGREES} 120°</b>（{@link #headModelOffset}）：视角继续转、头的模型不跟
- * （|相对角| 一到 120 就停在 120，<b>不再跟</b>）—— 夹的是 {@code Mth.wrapDegrees} 折叠后的相对角，
- * 所以视角转过背后（相对角越过 180°）时头模型会从 +120 翻到 −120，那一下是「头最多只能扭 120°」的
- * 必然结果，也只发生在<b>背后那一点</b>。双板的规则与此完全相同（视角不限位、头模型同一个 120°）。
+ * <p><b>视角与头模型（本轮 IV）</b>：<b>第三人称视角没有限位</b>（鼠标能转满一圈、背后也能看），
+ * 但<b>头模型（渲染出来的那颗头）相对身体朝向硬夹在 ±{@link #HEAD_MODEL_LIMIT_DEGREES} 120°</b>
+ * （{@link #headModelOffset}），<b>第一人称的视角也夹同一个值</b>（{@code client/SkiViewSmoothing#limitView}）——
+ * 两块板共用这一个常量，改一处两边一起变。视角继续转、头的模型不跟（|相对角| 一到 120 就停在 120，
+ * <b>不再跟</b>）—— 夹的是 {@code Mth.wrapDegrees} 折叠后的相对角，所以视角转过背后（相对角越过 180°）
+ * 时头模型会从 +120 翻到 −120，那一下是「头最多只能扭 120°」的必然结果，也只发生在<b>背后那一点</b>。
  *
  * <p>滑行物理（下落加速、低摩擦动量、雪面推进）与双板同款，在 {@link SkiGlide} 里统一施加。
  */
@@ -160,14 +161,16 @@ public final class SnowboardControl {
 	/** 前倾 / 后倾时<b>整个人连同板</b>绕脚底倾斜的角度（度）。 */
 	private static final float TILT_DEGREES = 15.0F;
 	/**
-	 * <b>渲染头（头模型）相对身体朝向的硬上限</b>（度，左右各一份）：头模型最多扭到 <b>120°</b> ——
-	 * 越过肩线（正侧方 90°）再往后 30°，视角再过也停在 120（<b>不再跟</b>）。
+	 * <b>头模型相对身体朝向的硬上限</b>（度，左右各一份）：头模型最多扭到 <b>120°</b>
+	 * （90° ＝ 正侧方，120° 已经偏到侧后方），视角再过也停在 120（<b>不再跟</b>）。
 	 *
-	 * <p><b>视角本身没有限位</b>（{@code client/SkiViewSmoothing} 第三人称不夹）—— 用户口径：
-	 * 「只把头<b>模型</b>固定在左右 120 度，视角还能继续转，头不跟着转」。
-	 * 用户 2026-11-18 把双板也改成这套口径之后，两块板<b>都</b>是「视角不限位、只夹头模型」——
-	 * 双板原先那条限<b>视角</b>的 {@code VIEW_LIMIT_DEGREES} 已删除，这里这个常量是两块板共用的一份。
-	 * 第一人称的<b>视角</b>也引用本常量（同一个 120°，见 {@code SkiViewSmoothing#limitView}）。
+	 * <p><b>它同时也是第一人称视角的限位</b>：{@code client/SkiViewSmoothing#limitView} 把「视角相对
+	 * 锁定身体朝向的偏角」夹到 ±本值 —— <b>视角与头模型共用这一个常量</b>，改一处两边一起变
+	 * （用户要的「绑定」，<b>不要</b>拆成两个常量）。第三人称视角仍然<b>不限位</b>（鼠标能转满一圈、
+	 * 背后也能看），那里限的只是头模型。
+	 *
+	 * <p>两块板共用这一份：单板 / 双板的视角与头模型都读它（原先双板那条限<b>视角</b>的
+	 * {@code VIEW_LIMIT_DEGREES} 已删除）。
 	 *
 	 * <p><b>夹之前必须先折</b>（见 {@link #headModelOffset}）：入参是任意大的角度（转几圈就是几百度），
 	 * 先 {@code Mth.wrapDegrees} 折到 (−180°, 180°] 再 {@code Mth.clamp}。夹在<b>未折叠</b>的连续累加量上
@@ -223,7 +226,7 @@ public final class SnowboardControl {
 	 * <b>carve（切雪转向）的固定转弯半径</b>（格）：角速度不再是常数，而是由<b>本 tick 真正用于位移的速度</b>
 	 * 决定 —— 每 tick 身体转 {@code toDegrees(vTravel / 3.0)} 度，一直按着就是在雪地上画同一个圆。
 	 *
-	 * <p>满速 0.55 格/tick 时算出来 <b>11.54°/tick</b>（半径 5.0 格），被 {@link #TURN_MAX_DEGREES_PER_TICK} 16.0 夹住
+	 * <p>满速 0.55 格/tick 时算出来 <b>23.08°/tick</b>（半径 2.5 格），被 {@link #TURN_MAX_DEGREES_PER_TICK} 16.0 夹住
 	 * （≈320°/s，半圈 11.25 tick ≈ 0.56 s）；中速 0.30 格/tick 时 <b>10.49°/tick</b>，极慢 0.05 格/tick 时触底 3.0。
 	 * 慢滑自然转得慢、快滑自然转得快，不会出现「慢滑也按满速角速度剃头」那种手感。
 	 *
@@ -255,7 +258,7 @@ public final class SnowboardControl {
 	 *
 	 * <p>它是「2 倍档 24.0」与「同步前 12.0」之间的回调值（<b>16.0 ＝ 12.0 × 4/3</b>，与半径同比例）。
 	 * <p><b>它不是回正步长的来源</b>：{@link #alignCarveHeading} 的步长是
-	 * {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}（见那个方法），
+	 * {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}（见那个方法），
 	 * 所以「速度追不上身体」那条老问题由构造保证 —— 身体转角上限就是本常量，步长自动跟到 16.0，
 	 * 仍远小于 {@link #ALIGN_MAX_STEP_DEGREES} 45.0。
 	 */
@@ -264,16 +267,16 @@ public final class SnowboardControl {
 	 * <b>落地回正的基准步长</b>（度/tick）：{@link #alignCarveHeading} 实际步长的下限 —— 直行 / 没在 carve 时
 	 * 步长就是它，身体转过更快时由「速度不能落后于身体」抬到 {@link #TURN_MAX_DEGREES_PER_TICK}。
 	 *
-	 * <p><b>9.0°/tick ≈ 180°/s</b>。这是<b>单板自己的</b>量，不与双板共用：双板的贴地对齐另有
+	 * <p><b>5.0°/tick</b>（90°/s；180° 需 36 tick ＝ 1.8 s）。这是<b>单板自己的</b>量，不与双板共用：双板的贴地对齐另有
 	 * {@code AlpineSkiControl#ALIGN_DEGREES_PER_TICK}，两块板各调各的，改一边不影响另一边。
 	 */
-	private static final double ALIGN_BASE_DEGREES_PER_TICK = 9.0D;
+	private static final double ALIGN_BASE_DEGREES_PER_TICK = 5.0D;
 	/**
 	 * <b>落地回正的单步硬上限</b>（度）：{@link #alignCarveHeading} 每 tick 最多把速度方向朝<b>板轴</b>掰多少度。
 	 *
-	 * <p><b>实际步长不是这个值</b>，而是 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}
+	 * <p><b>实际步长不是这个值</b>，而是 {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}
 	 * —— 单板自己的基准速度（9°/tick），再让「速度不能落后于身体」这条硬性条件兜底（见
-	 * {@link #alignCarveHeading} 的 javadoc，那里写着为什么不能写死 9.0）。本常量只兜一个
+	 * {@link #alignCarveHeading} 的 javadoc，那里写着为什么不能写死 5.0）。本常量只兜一个
 	 * <b>单次不越过半圈</b>的上限：45° &lt; 90°，所以一次旋转永远走短弧、不会绕远路。
 	 *
 	 * <p>正常滑行碰不到它 —— 身体转角上限 {@link #TURN_MAX_DEGREES_PER_TICK} 24.0 &lt; 45（旧版那条
@@ -283,39 +286,41 @@ public final class SnowboardControl {
 	 * <p>它作用在<b>实体自己的速度方向</b>上（每端每实体各一次、不写共享表），所以<b>不属于翻倍清单</b>。
 	 */
 	private static final float ALIGN_MAX_STEP_DEGREES = 45.0F;
-	/** 与板轴的角差小于它就当作已经对上（死区：不写、不发包，防抖也防每 tick 多发一份同步）。 */
-	private static final float ALIGN_DEAD_ZONE_DEGREES = 0.05F;
+	// 与板轴的角差死区不再定义在这里：两块板共用 {@link SkiGlide#ALIGN_DEAD_ZONE_DEGREES}（0.05°），
+	// 判定与旋转一起收在 {@link SkiGlide#rotateHorizontalToward} 里（死区在那边判，单板不再自己算一遍）。
 	/**
 	 * <b>「贴着地面」的距离容差</b>（格）：脚底往下这么多格内有碰撞方块，就算「离地很近」。
 	 *
-	 * <p><b>两块板共用这一个常量</b>（它在 {@code SnowboardControl} 里只是历史上的位置）。它现在<b>只服务贴地判定</b>：
-	 * <ul>
-	 *   <li><b>单板能不能改速度方向</b>（{@link #isSpeedAlignable}）：{@code onGround()} 为假时，
-	 *       距离 ≤ 本值<b>且</b> {@code vy ≤ 0} 仍算贴着坡面在滑，{@link #alignCarveHeading} /
-	 *       {@link #applyCarve} 照旧转速度。</li>
-	 * </ul>
+	 * <p><b>两块板共用这一个常量</b>（它在 {@code SnowboardControl} 里只是历史上的位置）：
+	 * <b>两块板的「能不能改速度方向」共用这一条</b> —— 判据本体是 {@link SkiGlide#isNearGroundForSpeed}
+	 * （{@code onGround()} 为真，或距离 ≤ 本值<b>且</b> {@code vy ≤ 0}），单板经
+	 * {@link #isSpeedAlignable}、双板经 {@code AlpineSkiControl#shouldAlignOnGround} 各自委托过来，
+	 * 不要在任一侧另写一份数值。
 	 *
 	 * <p><b>空中站姿与它无关</b>：姿势那边<b>只看「这一趟是不是跳的」</b>（{@code SkiAir.airPoseBlend} 读
 	 * {@code AirState#jumpedThisAir}，0 / 1 两值，非跳跃的腾空保持地面姿势）—— 曾经有过一个
 	 * {@code AIR_POSE_NEAR_GROUND_RANGE} 2.0 格的距离旋钮，已随「只留跳跃一条路」整条删除。
-	 * 本值（1.0 格）<b>只服务手感</b>（速度回正的宽容），改它不会改姿势。
+	 * 本值（现 1.5 格）<b>只服务手感</b>（速度回正的宽容），改它不会改姿势。
 	 *
 	 * <p><b>为什么要它</b>：滑下坡时 {@code onGround()} 会每几 tick 抖成 false（实体 tick 里先位移再落地，
 	 * 斜面上下坠那一 tick 就没踩着方块）。只认 {@code onGround} 的话回正跟着断续 —— 坡上方向一顿一顿，
 	 * 像每隔几 tick 松一次手。这层宽容兜的就是抖动那几 tick，
 	 * <b>不是</b>用来在空中转速度的（那边还有 {@code vy ≤ 0} 把上升段挡住）。
 	 *
-	 * <p><b>为什么是 1.0 而不是 1.5</b>：满速起跳（力度 0.470）的离地高度逐 tick 是
-	 * <b>0.47 / 0.83 / 1.11 / 1.31 / 1.45 / 1.50</b>（顶点）—— 1.5 格把整段上升都盖住，1.0 格只盖住前
-	 * 两 tick，窗口小一半多。改速度方向那边真正把上升段挡在外面的其实是 {@code vy ≤ 0}（前两 tick 靠它，
-	 * 第三 tick 起靠距离），1.0 只是让这段窗口尽可能短；反过来也不能更小 —— 坡面抖动的实测距离常在
-	 * 0.5–0.7 格，收到 0.5 就会漏掉一部分抖动 tick，回正又开始断续、姿态又开始抽。
+	 * <p><b>为什么取 1.5 格</b>：要的是「离地一格半以内、且在下落（{@code vy ≤ 0}）」这一段的手感连续 ——
+	 * 坡面 {@code onGround} 抖动、小坡腾空、落地下压都算贴地，回正 / carve 转速度因此不会隔几 tick 断一次、
+	 * 坡上方向不再一顿一顿。{@code vy ≤ 0} 这一刀把起跳上升段（含满速起跳的整段上升）挡在外面，所以
+	 * 真正「在空中改方向」的窗口只有下落那几 tick。也不能更小：坡面抖动的实测距离常在 0.5–0.7 格，
+	 * 收得太紧就会漏掉一部分抖动 tick，回正又开始断续、姿态又开始抽。
+	 *
+	 * <p><b>已知取舍（副作用）</b>：满速跳跃的<b>下落段</b>（离地 ≤ 1.5 格的那几 tick）速度方向也会被掰，
+	 * 落地前的轨迹会略微被拉向身体朝向。这是明知的取舍，换来的是贴地手感连续。
 	 */
-	public static final double NEAR_GROUND_RANGE = 1.0D;
+	public static final double NEAR_GROUND_RANGE = 1.5D;
 	// 注意：W / S <b>只转向、不加力</b> —— W / S 改的是速度的方向，不往速度向量上加量。
 	// 所以这里没有 carve 推力常量 —— 滑行的速度快慢只由下落加速与地面推进决定，前后倾只改方向。
 	/**
-	 * <b>撞墙那一 tick 的补速倍率上限</b>（倍）：{@link #guardCarveSpeed} 在 {@code horizontalCollision}
+	 * <b>撞墙那一 tick 的补速倍率上限</b>（倍）：{@link #guardCarveSpeed} 在 {@link SkiGlide#isAgainstWall}
 	 * 为真的那一 tick，最多把<b>裁剪后剩下的</b>水平速度放大这么多。
 	 *
 	 * <p>含义 ＝「不把被墙裁掉的那块加回来」：{@code move()} 逐轴裁剪后只剩 {@code |v|·sin α × 摩擦}
@@ -387,7 +392,10 @@ public final class SnowboardControl {
 	private static final double FLIP_LANDING_TOLERANCE_DEGREES = 45.0D;
 	/** <b>单板</b>：摔倒时水平速度保留的比例（<b>0.5</b> ＝ 掉一半）；丢掉的那一半由 {@code SkiGlide} 的落地调整负账本在 2 秒内线性补回（{@code LANDING_ADJUST_TICKS} 40 tick）。 */
 	private static final double CRASH_SPEED_MULTIPLIER = 0.5D;
-	/** <b>单板</b>：摔倒后失控多少 tick（20 tick ＝ 1 s）：转向 / 压刃 / carve / 追视角全部跳过。 */
+	/**
+	 * <b>单板</b>：两次空翻落地结算的<b>最小间隔</b>（20 tick ＝ 1 s）。<b>摔倒不再进失控</b> —— 失控时长这一用途
+	 * 已从摔倒惩罚里去掉，现只由 {@link SkiFlip} 的频率门消费（同一个 id 两次结算至少隔这么久）。
+	 */
 	private static final int CRASH_STUN_TICKS = 20;
 	/** <b>单板</b>：摔倒扣血的上限（4.0 ＝ 偏差 180° 扣 2 颗心、90° 扣 1 颗心）；为什么用 {@code generic()} 而不是 {@code fall()} 见 {@link AirTuningSpec}。 */
 	private static final double CRASH_DAMAGE_MAX = 4.0D;
@@ -420,17 +428,16 @@ public final class SnowboardControl {
 	private static final double FALL_GAIN_PER_TICK_MAX = 0.3D;   // 与双板统一：单次最多加 0.3，防悬崖一瞬间给爆
 	/*
 	 * <b>穿单板、<u>贴地</u>时的重力倍数</b>：<b>不再是一个固定常量</b> —— 它随水平速度线性爬升
-	 * {@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}（原版 0.08 格/tick² 是基准，1.0 = 原版）：
-	 * 静止 <b>1.2</b>（0.096 格/tick²）、爬到满档 1.8。<b>满档点是双板上限 0.85（两块板共用一条基准），
+	 * {@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}（原版 {@code Attributes.GRAVITY} 0.08 格/tick² 是基准，
+	 * 1.0 = 原版）：静止 <b>1.2</b>（0.096 格/tick²）、爬到满档 1.8。<b>满档点是双板上限 0.85（两块板共用一条基准），
 	 * 而单板满速只有 {@link #MAX_SPEED} 0.55，所以单板最高只到 <b>1.588</b>（{@code 0.08 × 1.588 = 0.127} 格/tick²）</b>。
 	 * <b>只在 {@code onGround()} 时生效</b>（滑行贴地、落地压雪）。腾空时改用 {@link #AIR_GRAVITY_MULTIPLIER}。
 	 *
 	 * <p>曲线与那三个常量（{@code GROUND_GRAVITY_MIN} / {@code GROUND_GRAVITY_SPEED_GAIN} / {@code GROUND_GRAVITY_MAX}）
-	 * 都在共用骨架 {@code SkiGlide#applyGravity} 里 —— 单板这边没有自己的贴地常量。
+	 * 都在共用骨架 {@link SkiGlide#applyGravity} 里 —— 单板这边没有自己的贴地常量。
 	 * 跳高主体<b>不吃贴地档</b>（空中按 {@link #AIR_GRAVITY_MULTIPLIER} 0.076 反解，只有起跳首 tick 仍读贴地档
 	 * 0.096–0.127，看起跳那一刻的速度 —— 见 {@link #JUMP_MAX_HEIGHT}、{@link #JUMP_POWER_BY_SPEED_LUT}）。
 	 */
-
 
 	/**
 	 * <b>穿单板、<u>腾空</u>时的重力倍数</b>（跳跃 / 下落全程，按 {@code onGround()} 二选一，<b>不分上升 / 下落段</b>）：
@@ -836,7 +843,7 @@ public final class SnowboardControl {
 	 *
 	 * <pre>
 	 * rel    0   30   60   90  120  135  150  180  210  240  270
-	 * 头模型  0   30   60   90 +120 +120 +120 +120 -120 -120 -120
+	 * 头模型  0   30   60   90 +120 +120 +120 +120 −120 −120 −120
 	 * </pre>
 	 *
 	 * @param viewOffsetDegrees 视角相对身体朝向的偏角（度；任意大小都行，转几圈就是几百度，内部先折）
@@ -897,7 +904,7 @@ public final class SnowboardControl {
 	 * 单板：<b>贴地时的重力倍数</b>不再是常量 —— 它随水平速度每 tick 变
 	 * （{@code clamp(1.2 + 0.6 × min(v / 0.85, 1), 1.2, 1.8)}：静止 1.2 ＝ 0.096 格/tick²；
 	 * 单板满速 0.55 只到 1.588 ＝ 0.127 格/tick²），所以没有常量 getter。
-	 * 曲线与三个常量都在 {@code SkiGlide#applyGravity}，两块板共用一条基准（满档点 0.85 ＝ 双板上限）。
+	 * 曲线与三个常量都在 {@link SkiGlide#applyGravity}，两块板共用一条基准（满档点 0.85 ＝ 双板上限）。
 	 */
 
 	/** 单板：<b>穿板腾空时的重力倍数</b>（原版 0.08 格/tick² × 这个值 ＝ 0.076；见 {@link #AIR_GRAVITY_MULTIPLIER}）。 */
@@ -913,10 +920,13 @@ public final class SnowboardControl {
 	/**
 	 * <b>单板刹车：每 tick 保留的速度比例</b>（<b>0.95</b> ＝ 每 tick 掉 5%，满速约 73 tick ＝ 3.65 s 落到 0.02）。
 	 *
-	 * <p>与双板同一个口径（{@code AlpineSkiControl#BRAKE_DECAY}）：按比例而不是线性减量 ——
-	 * 线性减量的刹停时间跟初速成正比，低速时一两 tick 就归零（实测「0.3 秒就停」）；
-	 * 比例衰减与初速无关。取值必须 &lt; 1，1.0 ＝ 永不衰减（刹车失效）。
+	 * <p>与双板同一个口径（{@code AlpineSkiControl#BRAKE_DECAY}）：<b>按比例</b>而不是线性减量 ——
+	 * 线性减量的刹停时间跟初速成正比，低速时一两 tick 就归零（用户实测「0.3 秒就停」）；
+	 * 比例衰减与初速无关，0.85 与 0.44 都在 20 tick 左右停住。
 	 * 刹车动作 ＝ <b>反向侧压</b>：左滑时按 D、右滑时按 A（判据见 {@link #isBrakingInput}）。
+	 *
+	 * <p>旧实现是「撤掉动量托底、让原版方块摩擦（0.546/tick）当刹车片」：满速 5.5 tick（0.27 s）就停，
+	 * 而且这个速度不可调（摩擦值埋在原版 {@code travel} 里）。现在由本常量决定，写入点在 travel 之后。
 	 */
 	private static final double BRAKE_DECAY = 0.95D;
 
@@ -999,7 +1009,7 @@ public final class SnowboardControl {
 	 * 完全不吃摩擦 —— 用户口径「转向只改变方向、不影响速度大小」。它的意义是把<b>被截断后的恢复</b>
 	 * 锚定在入场速度上，而不是锚在被截断的那个值上（撞墙被砍半之后，下一个自由 tick 就回到入场速度）。
 	 *
-	 * <p><b>撞墙那一 tick 为什么也补（A-2）</b>：以前这里 {@code horizontalCollision} 为真就直接
+	 * <p><b>撞墙那一 tick 为什么也补（A-2）</b>：以前这里{@linkplain SkiGlide#isAgainstWall 顶墙}就直接
 	 * {@code return}，于是弯里「每 N tick 蹭一次方块」的那几 tick 上<b>两道补速同时跳闸</b> ——
 	 * 这道下限不补，{@code alignCarveHeading} 也跳过（它顶墙时本来就不该掰方向），那一 tick 的速度就停在
 	 * 摩擦后的 {@code 0.55 × 0.546 ≈ 0.30}（−45%），下一 tick 才被补回入场速度：弯中因此出现
@@ -1056,7 +1066,7 @@ public final class SnowboardControl {
 		// 撞墙 tick 不再早退（见 javadoc「撞墙那一 tick 为什么也补」）：move() 已经把朝墙的分量裁成 0，
 		// 沿剩下的方向缩放不会把人往墙里推，反而正是「撞墙改向、不丢速」那一半。
 		double target = Math.min(entry * Math.pow(CARVE_MOMENTUM_DECAY, elapsed), MAX_SPEED);
-		if (player.horizontalCollision) {
+		if (SkiGlide.isAgainstWall(player)) {
 			// 撞墙这一 tick 才封顶：① 不超过撞前速度（上一 tick 的实测值）；② 单次最多放大 4 倍
 			//（= 不把被墙裁掉的那块加回来，见 javadoc）。两道都只作用在「被裁过」的这一 tick 上。
 			double preHit = CARVE_PRE_HIT_SPEED.getOrDefault(entityId, speed);
@@ -1073,13 +1083,18 @@ public final class SnowboardControl {
 	}
 
 	/**
-	 * <b>这一 tick 能不能改速度方向</b>（单板专用）：单板的 {@link #alignCarveHeading}（回正）与
-	 * {@link #applyCarve}（carve 时让速度跟着身体转）<b>共用这一处判定</b>：两处各写一份一定会漂移。
+	 * <b>这一 tick 能不能改速度方向</b>（单板侧入口；判据本体在 {@link SkiGlide#isNearGroundForSpeed}）：
+	 * 单板的 {@link #alignCarveHeading}（回正）与 {@link #applyCarve}（carve 时让速度跟着身体转）
+	 * <b>共用这一处判定</b>：两处各写一份一定会漂移。
+	 *
+	 * <p><b>这是委托，不是第二份</b>：双板的 {@code AlpineSkiControl#shouldAlignOnGround} 走的是同一个
+	 * {@link SkiGlide#isNearGroundForSpeed}，两块板「能不能改速度方向」的贴地口径只有一处定义。
 	 *
 	 * <p>判据（按顺序）：
 	 * <ol>
 	 *   <li>{@code entity.onGround()} → <b>能</b>（正常贴地滑行）；</li>
-	 *   <li>否则：{@link SkiGlide#groundDistance}(entity, {@link #NEAR_GROUND_RANGE} 1.0) ≤ 1.0
+	 *   <li>否则：{@link SkiGlide#scanGround}(entity) 的 {@link SkiGlide.GroundScan#terrainGap()}
+	 *       （中心列 + 3×3 邻列、任意非空气方块的上表面）≤ {@link #NEAR_GROUND_RANGE}（现 1.5 格）
 	 *       <b>且</b> {@code entity.getDeltaMovement().y ≤ 0}（下落或平飞）→ <b>能</b>；</li>
 	 *   <li>其余 → <b>不能</b>。</li>
 	 * </ol>
@@ -1092,20 +1107,16 @@ public final class SnowboardControl {
 	 * <ul>
 	 *   <li><b>起跳上升段 / 抛物线上升段</b>：{@code vy > 0} → 第 2 条直接不成立（哪怕离地只有半格）。
 	 *       这两段改速度方向会让空中轨迹变成弧线、落点被拽偏；</li>
-	 *   <li><b>跳下悬崖 / 长距离坠落</b>：下方 1.0 格内没有碰撞方块（{@link SkiGlide#groundDistance} 返回
-	 *       {@code Double.MAX_VALUE}）→ 不成立；</li>
-	 *   <li><b>抛物线落地前一 tick</b>：距离已在 1.0 格内且 {@code vy ≤ 0} → 成立 —— 这是<b>故意的</b>：
+	 *   <li><b>跳下悬崖 / 长距离坠落</b>：下方 {@link #NEAR_GROUND_RANGE} 范围内没有任何非空气方块
+	 *       （{@link SkiGlide.GroundScan#terrainGap()} 返回 {@code Double.MAX_VALUE}）→ 不成立；</li>
+	 *   <li><b>抛物线落地前一 tick</b>：距离已在 {@link #NEAR_GROUND_RANGE} 内且 {@code vy ≤ 0} → 成立 —— 这是<b>故意的</b>：
 	 *       落地前一 tick 已经在往雪面下落，此时回正与「落地那一 tick 就回正」在视觉上没有区别，
 	 *       却避免了落地瞬间方向猛地一顿。</li>
 	 * </ul>
 	 * 所以「空中不改速度方向」这条规则完好 —— 只是不再把坡面抖动那几 tick 误判成空中。
 	 */
 	public static boolean isSpeedAlignable(Entity entity) {
-		if (entity.onGround()) {
-			return true;
-		}
-		return entity.getDeltaMovement().y <= 0.0D
-				&& SkiGlide.groundDistance(entity, NEAR_GROUND_RANGE) <= NEAR_GROUND_RANGE;
+		return SkiGlide.isNearGroundForSpeed(entity);
 	}
 
 	/**
@@ -1123,24 +1134,27 @@ public final class SnowboardControl {
 	 *   <li>不在失控里（{@link SkiAir#isStunned}）—— 摔了就不掰，让惯性自己滑停；</li>
 	 *   <li>水平速度 &gt; 1e-4（没有方向可掰）；</li>
 	 *   <li><b>可改速度方向</b>：{@link #isSpeedAlignable} —— {@code onGround()} 为真，<b>或</b>脚底往下
-	 *       {@link #NEAR_GROUND_RANGE} 1.0 格内有碰撞方块且 {@code vy ≤ 0}。前一种＝正常贴地；后一种兜的是
+	 *       {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有碰撞方块且 {@code vy ≤ 0}。前一种＝正常贴地；后一种兜的是
 	 *       滑下坡时 {@code onGround} 每几 tick 抖成 false（不兜就会断续、坡上方向一顿一顿）。起跳上升段 /
 	 *       真腾空 / 长距离坠落三种都不满足（详见那个方法），速度方向由惯性保持 —— 身体 / 模型照转
 	 *       （{@link #applyCarve} 只转 {@code BODY_YAW}），滑行路线一点都不弯；</li>
-	 *   <li><b>没在顶墙</b>：{@code horizontalCollision} 为假（理由见下）。</li>
+	 *   <li><b>没在顶墙</b>：{@link SkiGlide#isAgainstWall} 为假（理由见下）。</li>
 	 * </ul>
 	 *
-	 * <p><b>怎么掰</b>：用 {@link Mth#wrapDegrees} 取「板轴方向角 − 当前速度方向角」的最短角差
-	 * （两边都按 {@code atan2(z, x)} 口径），差 ≤ {@link #ALIGN_DEAD_ZONE_DEGREES} 0.05° 就当作对上、
-	 * 不写也不发包；否则把角差夹到 ±{@code 步长} 后用 {@link #rotateVelocity} <b>旋转</b>水平速度
-	 * （大小与 y 都不动、{@code hurtMarked = true}）—— 不是一步写成目标角，所以偏差可见、可追、不瞬移。
+	 * <p><b>怎么掰</b>：目标角就是板轴的方向角（{@code atan2(z, x)} 口径），交给
+	 * {@link SkiGlide#rotateHorizontalToward} —— 那个核心用 {@link Mth#wrapDegrees} 取最短角差，
+	 * 差 ≤ {@link SkiGlide#ALIGN_DEAD_ZONE_DEGREES} 0.05° 当作对上（不写也不发包），否则夹到 ±{@code 步长}
+	 * 再<b>旋转</b>水平速度（大小与 y 都不动、{@code hurtMarked = true}）—— 不是一步写成目标角，
+	 * 所以偏差可见、可追、不瞬移。<b>旋转公式 / 死区 / 写回只在那个核心里有一份</b>（双板同一条），
+	 * 这里只管「目标角取什么」「步长多大」「该不该掰」。
 	 *
-	 * <p><b>撞墙那一 tick 不掰</b>（{@code horizontalCollision} 为真就原样返回）：{@code Entity#move} 对碰撞
+	 * <p><b>撞墙那一 tick 不掰</b>（{@link SkiGlide#isAgainstWall} 为真就原样返回）：{@code Entity#move} 对碰撞
 	 * 方向做<b>逐轴裁剪</b> —— 这一 tick 刚掰过去的那点转角会在同一 tick 的 {@code move()} 里被整个削掉，
 	 * 位移一点没变，却把「板轴 vs 实际位移」的夹角白白拉开一次（法线垂直于板轴时最坏 90°：沿轴分量被清掉、
 	 * 只剩垂直分量）。更糟的是它还会打断 {@code SkiGlide} 的 {@code HIT_TICKS} 连续撞墙计数（板轴被掰歪后
 	 * 下一 tick 的速度方向不再撞同一条法线），{@code MOMENTUM_HIT_TICKS_BEFORE_DECAY} 3 tick 的门槛永远攒不满，
 	 * 顶墙连该有的减速都收不到。所以顶墙期间让板轴与速度都保持原样，离开墙那一 tick 再按正常步长收。
+	 * 「顶墙」这个判断本身只有 {@link SkiGlide#isAgainstWall} 一处（双板 / carve / 撞墙补速同一条）。
 	 * 现在<b>两道都跳</b>：{@link #applyCarve} 的「身体与速度同量旋转」在顶墙 tick 也一并跳过（A-1），
 	 * 只剩身体 / 模型转 —— 这样「撞墙那一 tick」三项（转速度、补速、回正）不再一半生效一半不生效。
 	 *
@@ -1154,19 +1168,19 @@ public final class SnowboardControl {
 	 * <p>为什么每 tick 都要这一道：同一 tick 里还有别的写者（回落加速沿当前方向加长、动量托底、
 	 * 碰撞裁剪）会把方向拽偏，这一道是最后一个写速度的地方，收的就是这些残留。
 	 *
-	 * <p><b>每 tick 的步长 ＝ {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 身体转角|)}，
-	 * 再夹到 {@link #ALIGN_MAX_STEP_DEGREES} 45°</b> —— 9.0 是<b>单板自己的</b>基准步长
+	 * <p><b>每 tick 的步长 ＝ {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 身体转角|)}，
+	 * 再夹到 {@link #ALIGN_MAX_STEP_DEGREES} 45°</b> —— 5.0 是<b>单板自己的</b>基准步长
 	 * （{@link #ALIGN_BASE_DEGREES_PER_TICK}，与双板的 {@code AlpineSkiControl#ALIGN_DEGREES_PER_TICK}
 	 * 完全解耦，两块板各调各的），目标量是<b>板轴</b>（左 / 右，由 {@link #boardSide} 定），
 	 * 不是身体前后。
 	 *
-	 * <p><b>为什么不能写死 9.0（为什么是 max 而不是常量）</b>：单板的身体每 tick 最多转
+	 * <p><b>为什么不能写死 5.0（为什么是 max 而不是常量）</b>：单板的身体每 tick 最多转
 	 * {@link #TURN_MAX_DEGREES_PER_TICK} 16.0°（carve 按固定转弯半径算，满速就顶到 16.0），而 carve 贴地时
 	 * <b>同一份速度</b>已经被按身体转角转过一次（{@link #applyCarve}）；回正再把它朝板轴追一步。若步长恒为
-	 * 9.0 &lt; 16.0，每 tick 都留下 16.0 − 9.0 的残量、越累越多，速度方向会<b>永久</b>落在身体后面
+	 * 5.0 &lt; 16.0，每 tick 都留下 16.0 − 5.0 的残量、越累越多，速度方向会<b>永久</b>落在身体后面
 	 * （旧版是靠「回正上限 12.5 必须严格大于 12.0」这种两个常量的大小关系来堵）。取
-	 * {@code max(9.0, |本 tick 身体转角|)} 之后，速度每 tick 至少追上身体转过的量，残量不累积 ——
-	 * 不变量由构造保证。直行 / 没在 carve 时本 tick 转角是 0，步长就退回 9.0
+	 * {@code max(5.0, |本 tick 身体转角|)} 之后，速度每 tick 至少追上身体转过的量，残量不累积 ——
+	 * 不变量由构造保证。直行 / 没在 carve 时本 tick 转角是 0，步长就退回 5.0
 	 * （{@link #ALIGN_BASE_DEGREES_PER_TICK}）。
 	 *
 	 * <p><b>为什么上限是 45°</b>：残差最多 180°，单步必须 &lt; 90° 才能保证走短弧；45° 同时远大于实际可能的
@@ -1186,26 +1200,21 @@ public final class SnowboardControl {
 		if (!isSpeedAlignable(entity)) {
 			return;   // 真腾空（起跳上升 / 跳崖 / 坠落）：速度方向由惯性保持，滑行路线一点都不弯
 		}
-		if (entity.horizontalCollision) {
+		if (SkiGlide.isAgainstWall(entity)) {
 			// 顶墙这一 tick 不掰：本 tick 掰出去的角度会被同 tick 的 move() 逐轴裁剪吃掉，
 			// 位移不变、只把「板轴 vs 位移」的夹角白白拉开一次（最坏 90°），还会打断连续撞墙计数。
 			return;
 		}
 
 		Vec3 axis = sideLocked(entityId, entity.getYRot(), boardSide(entity, keys), clientSide);
-		double curRad = Math.atan2(horizontal.z, horizontal.x);
-		double wantRad = Math.atan2(axis.z, axis.x);   // 板轴方向角（同一套 atan2(z, x) 口径）
-		float errDeg = Mth.wrapDegrees((float) (Math.toDegrees(wantRad) - Math.toDegrees(curRad)));
-		if (Math.abs(errDeg) <= ALIGN_DEAD_ZONE_DEGREES) {
-			return;   // 死区：差不到 0.05° 就别写、别发包（既防抖，也防每 tick 多发一份同步）
-		}
-		// 步长：单板自己的基准 9.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 9.0，见本方法 javadoc），
+		float targetDeg = (float) Math.toDegrees(Math.atan2(axis.z, axis.x));   // 板轴方向角（atan2(z, x) 口径）
+		// 步长：单板自己的基准 5.0°/tick，再让「速度不能落后于身体」兜底（max，不是写死 5.0，见本方法 javadoc），
 		// 最后夹到单次不越过半圈的硬上限（45°）。本 tick 身体转角由 applyCarve 写进 TURN_STEP_* 表。
 		float bodyTurn = Math.abs(table(TURN_STEP_CLIENT, TURN_STEP_SERVER, clientSide).getOrDefault(entityId, 0.0F));
 		float maxStep = Math.min(ALIGN_MAX_STEP_DEGREES,
 				(float) Math.max(ALIGN_BASE_DEGREES_PER_TICK, bodyTurn));
-		float stepDeg = Mth.clamp(errDeg, -maxStep, maxStep);
-		rotateVelocity(entity, stepDeg);   // 按限幅后的角度**旋转**速度方向（大小与 y 都不动）
+		// 死区 / 旋转公式 / 写回与 hurtMarked 全在核心里（与双板同一份）
+		SkiGlide.rotateHorizontalToward(entity, targetDeg, maxStep);
 	}
 
 	/**
@@ -1216,10 +1225,10 @@ public final class SnowboardControl {
 	 * <p><b>真腾空时身体 / 模型照转、速度方向一点不动</b>：从高处落下时照样能转板（视角 / 身体都跟手），
 	 * 但这一 tick 的 {@code delta} <b>只写进 {@code BODY_YAW}，不旋转速度</b> —— 空中改速度方向会把人
 	 * 「拽」着走（落点跟着偏），这条口径与双板完全一致（{@code AlpineSkiControl} 空中只转身体 / 视角）。
-	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 9.0, |本 tick 转角|)} 追赶。
+	 * 落地后由 {@link #alignCarveHeading} 朝<b>板轴</b>按 {@code max(ALIGN_BASE_DEGREES_PER_TICK 5.0, |本 tick 转角|)} 追赶。
 	 *
 	 * <p><b>「能不能转速度」与回正共用同一个判据 {@link #isSpeedAlignable}</b>（不在这里另写一份
-	 * {@code onGround()}）：贴地，或脚底 {@link #NEAR_GROUND_RANGE} 1.0 格内有方块且 {@code vy ≤ 0}。
+	 * {@code onGround()}）：贴地，或脚底 {@link #NEAR_GROUND_RANGE}（现 1.5 格）内有方块且 {@code vy ≤ 0}。
 	 * 只认 {@code onGround()} 的话，滑下坡时它每几 tick 抖成 false，carve 的身体转角就会隔几 tick
 	 * 没同步到速度上 —— 速度方向被回正拉着走一小步、又被身体甩开，坡上转起来一顿一顿。
 	 *
@@ -1246,7 +1255,7 @@ public final class SnowboardControl {
 	 * 速度方向最终对不对，由 {@link #alignCarveHeading} 在 tick 末尾每 tick 朝<b>板轴</b>限幅拉回来，
 	 * 与「从哪个方向进的弯」无关 —— 所以撞墙、蹭墙、从任意角度起弯都不用特殊处理。
 	 *
-	 * <p><b>撞墙那一 tick 不转速度方向（A-1）</b>，判据与回正是同一道（{@code horizontalCollision}）：
+	 * <p><b>撞墙那一 tick 不转速度方向（A-1）</b>，判据与回正是同一道（{@link SkiGlide#isAgainstWall}）：
 	 * 身体照转（{@code BODY_YAW} 是模型 / 板轴，不受位移裁剪影响），但速度方向这一步跳过。
 	 * 理由与 {@link #alignCarveHeading} 顶墙跳过完全一样 —— 这一 tick 转出去的分量会在<b>同一个</b>
 	 * {@code move()} 里被逐轴裁掉（α = 速度与墙面法线的夹角，存活模长 ≈ {@code |v|·sin α}：擦边 α≈80°
@@ -1306,7 +1315,7 @@ public final class SnowboardControl {
 			table(BODY_YAW_CLIENT, BODY_YAW_SERVER, clientSide)
 					.computeIfPresent(entityId, (id, yaw) -> yaw + delta);
 		}
-		if (isSpeedAlignable(entity) && !entity.horizontalCollision) {
+		if (isSpeedAlignable(entity) && !SkiGlide.isAgainstWall(entity)) {
 			// 可改速度方向（贴地，或坡面 onGround 抖动那一 tick）且这一 tick 没顶墙：身体与速度同量旋转。
 			// 撞墙 tick 跳过（A-1，理由见本方法 javadoc）：转出去的分量会被同 tick 的 move() 裁掉，纯白转 + 白掉速。
 			rotateVelocity(entity, delta);
