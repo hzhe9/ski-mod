@@ -2,6 +2,7 @@ package com.hzhe9.skis.forge;
 
 import com.hzhe9.skis.Constants;
 import com.hzhe9.skis.SkisMod;
+import com.hzhe9.skis.registry.ModCreativeTabs;
 import com.hzhe9.skis.registry.ModItems;
 
 import net.minecraft.core.registries.Registries;
@@ -49,17 +50,7 @@ public final class SkisForge {
 
 	/** 创造页「滑雪装备」（id 与 Fabric 侧一致：{@code skis:ski}）。 */
 	public static final RegistryObject<CreativeModeTab> SKI_TAB = TABS.register("ski",
-			() -> CreativeModeTab.builder()
-					.title(Component.translatable("itemGroup.skis"))
-					.icon(() -> new ItemStack(ModItems.MODERN_SKI))
-					.displayItems((params, entries) -> {
-						for (String variant : ModItems.VARIANTS) {
-							entries.accept(ModItems.variantStack(ModItems.MODERN_SKI, "modern_ski", variant));
-							entries.accept(ModItems.variantStack(ModItems.SNOWBOARD, "snowboard", variant));
-						}
-						entries.accept(new ItemStack(ModItems.SKI_POLE));
-					})
-					.build());
+			() -> ModCreativeTabs.build(CreativeModeTab::builder));
 
 	public SkisForge() {
 		IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();

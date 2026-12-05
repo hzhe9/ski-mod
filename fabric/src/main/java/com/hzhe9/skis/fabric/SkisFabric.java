@@ -9,6 +9,7 @@ import com.hzhe9.skis.SnowLanding;
 import com.hzhe9.skis.PlayerInput;
 import com.hzhe9.skis.SnowboardAxis;
 import com.hzhe9.skis.util.SkiKeys;
+import com.hzhe9.skis.registry.ModCreativeTabs;
 import com.hzhe9.skis.registry.ModItems;
 
 import net.fabricmc.api.ModInitializer;
@@ -81,18 +82,9 @@ public class SkisFabric implements ModInitializer {
 		ServerPlayerEvents.AFTER_RESPAWN.register(
 				(newPlayer, oldPlayer, alive) -> SnowLanding.onRespawn(newPlayer, oldPlayer));
 
-		// 创造页「滑雪装备」
-		CreativeModeTab tab = FabricItemGroup.builder()
-				.title(Component.translatable("itemGroup.skis"))
-				.icon(() -> new ItemStack(ModItems.MODERN_SKI))
-				.displayItems((context, entries) -> {
-					for (String variant : ModItems.VARIANTS) {
-						entries.accept(ModItems.variantStack(ModItems.MODERN_SKI, "modern_ski", variant));
-						entries.accept(ModItems.variantStack(ModItems.SNOWBOARD, "snowboard", variant));
-					}
-					entries.accept(new ItemStack(ModItems.SKI_POLE));
-				})
-				.build();
+		// 创造页「滑雪装备」：内容在 shared 的 ModCreativeTabs，这里只给 builder 工厂 + 注册 id。
+		// 1.20.1 的 Fabric 必须用 FabricItemGroup.builder()（它接管物品归组那条注册路径）。
+		CreativeModeTab tab = ModCreativeTabs.build(FabricItemGroup::builder);
 		Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB,
 				new ResourceLocation(Constants.MOD_ID, "ski"), tab);
 
