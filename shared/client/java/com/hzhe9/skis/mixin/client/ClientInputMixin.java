@@ -55,13 +55,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * （原始 {@code up/down/left/right} 布尔，见 {@code SkisClient} / {@code SkiGlide}），不是这里重写的两个 float ——
  * 本方法只决定「位移往哪儿走」，不决定「按了哪个键」。所以 W 与 A / D 同按时前进与转向各自独立生效。
  *
- * <p><b>越肩视角下单板横移这条路在 1.20.1 上做不了（已知限制）</b>：26.2 那边单板在越肩下改到
- * {@code LocalPlayer#modifyInput} 的 RETURN（对方模组会把本方法的返回值按「相机 yaw」再旋一次并写回，
- * 这里返回什么都不算数）。1.20.1 的 {@code LocalPlayer} <b>没有 {@code modifyInput} 方法</b>（javap 核对），
+ * <p><b>越肩视角下单板横移这条路在 1.20.1 上做不了（已知限制，对应 26.2 的
+ * {@code LocalPlayerBoardInputMixin}）</b>：26.2 那边单板在越肩下改到
+ * {@code LocalPlayer#modifyInput(Vec2)} 的 RETURN（对方模组会把本方法的返回值按「相机 yaw」再旋一次并写回，
+ * 这里返回什么都不算数）。1.20.1 的 {@code LocalPlayer} <b>没有 {@code modifyInput} 方法</b>（javap 核对：
+ * 整类只有 {@code aiStep()} 等原版方法，没有 {@code modifyInput}/{@code ClientInput} 那套），
  * 也没有等价的「最后一次读输入」的钩子，所以越肩开着时单板分支<b>原样交回</b>
  * （{@code ShoulderSurfingCompat.isActive()} 直接 return）：<b>越肩下的单板 A / D 横移不生效</b>，
  * 其余表现（W / S 无效、身体朝向、滑行）不变。<b>双板不受影响</b> —— 双板那段不看越肩状态，
  * 只把 A / D 清掉、W / S 旋到身体前后，越肩下照常工作。
+ * 这条是 <b>API 不可照搬</b>（不是没同步）：26.2 的整个 {@code ClientInput} 输入模型在 1.20.1 不存在。
  *
  * <p><b>空格照旧（单板也能跳）</b>：本方法一个字的 {@code jumping} 都不碰；单板没有前后滑行、
  * 全靠原版移动横着走，拦掉跳跃它就再也离不了地。
@@ -118,17 +121,19 @@ public abstract class ClientInputMixin {
 			input.forwardImpulse = moveY * Mth.cos(delta);
 			return;
 		}
-		// ——— 单板：越肩视角开着就原样交回（1.20.1 没有 LocalPlayer#modifyInput，见类 javadoc 的已知限制） ———
-		if (ShoulderSurfingCompat.isActive()) {
-			return;
-		}
 		// ——— 单板刹车（反向侧压）：输入整份清零，与双板同一口径 ———
 		// 不清零的话原版 travel 每 tick 会按「反向的侧移输入」把人往反方向推，同一 tick 就把
 		// SkisClient#tickBrakeAfterTravel 写的比例衰减速度碾到底 —— 这正是「一 tick 就停」的来源
-		// （双板那边同一处境在下面清零，所以双板是缓停）。清零之后速度只由那条斜坡写。
+		// （双板那边同一处境在上面清零，所以双板是缓停）。清零之后速度只由那条斜坡写。
+		// <b>顺序与 26.2 一致：先清零、再判越肩</b> —— 越肩视角下也要清（那条路的输入只会按身体朝向重算方向，
+		// 清成 0 之后仍是 0），否则越肩开着时单板的刹车照样会被原版输入碾掉。
 		if (SnowboardControl.isBrakingInput(player, SkisClient.keysOf(player), true)) {
 			input.leftImpulse = 0.0F;
 			input.forwardImpulse = 0.0F;
+			return;
+		}
+		// ——— 单板：越肩视角开着就原样交回（1.20.1 没有 LocalPlayer#modifyInput，见类 javadoc 的已知限制） ———
+		if (ShoulderSurfingCompat.isActive()) {
 			return;
 		}
 		if (moveX == 0.0F) {

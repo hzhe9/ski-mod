@@ -89,8 +89,9 @@ public final class HeadTurnSmoothing {
 		if (!Float.isFinite(offset)) {
 			return offset;   // NaN / ∞：别把状态写脏
 		}
-		// 旧实现逐字保留的「目标」：先折到 (−180°, 180°]、再夹 ±120°（|rel| ≥ 120 就停在限位上）
+		// 「目标」：先折到 (−180°, 180°]、再夹 ±120°（|rel| ≥ 120 就停在侧后方）
 		float target = SnowboardControl.headModelOffset(offset);
+		float viewOffset = Mth.wrapDegrees(offset);
 
 		State state = STATES.get(entityId);
 		if (state == null || state.snowboard != snowboard) {
@@ -105,14 +106,14 @@ public final class HeadTurnSmoothing {
 		// 视角本身没被夹（|偏角| ≤ 限位）＝「目标就是视角本身」，这才允许 1:1 直接跟随；
 		// 越过限位之后目标被钉在 ±120，翻侧那一下要靠扭头顶替，不能一 tick 横穿 240°。
 		//
-		// <b>判据必须用「不折圈的原差」</b>：翻侧是 +120 → −120，原差 240°；而
-		// {@code Mth.wrapDegrees(240)} ＝ −120、{@code wrapDegrees(−240)} ＝ +120 ——
-		// 折过之后 |残差| 恰好等于限位 120，与「普通跟随」的边界重合，`<= 120` 会把翻侧当场判成
-		// 普通跟随、一 tick 直接写目标（用户实测的「从背后转过去时头是瞬间到达」）。
-		// 两端都在 [−120°, +120°] 内，原差 ∈ [−240°, +240°]，普通跟随的原差本来就 ≤ 120，
-		// 所以拿原差比限位就能把「翻侧（240°）」与「跟随（≤ 120°）」干净地分开。
-		float rawDelta = target - state.angle;
-		if (!state.sweeping && Math.abs(rawDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
+		// 判据（与 26.2 逐字一致）：<b>视角本身还在限位内</b>（|wrapDegrees(视角偏角)| ≤ 限位，
+		// 此时目标就是视角本身）才允许 1:1 直接跟随；越过限位之后目标被钉在 ±120，翻侧那一下
+		// 要靠扭头顶替，不能一 tick 横穿 240°。这里的距离仍按折圈短弧量（只用于判「近不近」，
+		// 不参与扭头步进）。
+		float followDelta = Mth.wrapDegrees(target - state.angle);
+		boolean viewInsideLimit = Math.abs(viewOffset) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES;
+		if (!state.sweeping && viewInsideLimit
+				&& Math.abs(followDelta) <= SnowboardControl.HEAD_MODEL_LIMIT_DEGREES) {
 			// ——— 普通跟随：1:1 等于旧值（逐字一致，不加任何滞后）———
 			state.angle = target;
 			return target;
