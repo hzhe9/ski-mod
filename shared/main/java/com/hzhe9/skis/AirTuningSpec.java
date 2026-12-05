@@ -71,18 +71,21 @@ public final class AirTuningSpec {
 	private final double flipLandingToleranceDegrees;
 	/** 摔倒时水平速度保留的比例。 */
 	private final double crashSpeedMultiplier;
-	/** 摔倒后失控多少 tick：转向 / 压刃 / carve / 追视角全部跳过，且禁止起跳。 */
+	/**
+	 * 两次空翻落地结算的<b>最小间隔</b>（tick）。<b>原为「摔倒后的失控时长」；失控已从摔倒惩罚里去掉</b>
+	 * （惩罚只剩降速 ＋ 扣血），本值现在只被 {@code SkiFlip} 的频率门消费。
+	 */
 	private final int crashStunTicks;
 	/**
 	 * 摔倒扣血的上限（{@code 0} ＝ 关闭）。{@code > 0} 时服务端按「与直立偏差 / 180 × 它」扣血，
-	 * 只在 {@code ServerPlayer} 分支、走 {@code hurtServer}。
+	 * 只在 {@code ServerPlayer} 分支、走 {@code hurt}（1.20.1 没有 hurtServer 这个拆分）。
 	 *
 	 * <p><b>为什么要用 {@code damageSources().generic()} 而不是 {@code fall()}</b>：本模组的
 	 * {@code SnowLanding} 挂在 Fabric {@code ServerLivingEntityEvents.ALLOW_DAMAGE}（＝{@code LivingEntity#hurtServer}）
-	 * 上，对 {@code DamageTypeTags.IS_FALL} 的伤害返回 {@code false} 直接取消（雪 / 冰面上、或 60 tick 内踩过雪）——
+	 * 上，对 {@code DamageTypeTags.IS_FALL} 的伤害返回 {@code false} 直接取消（雪面上、或 60 tick 内踩过雪；冰面不算）——
 	 * 摔落类型的「摔倒扣血」在雪地上会被整份吃掉。{@code minecraft:generic} 不在 {@code is_fall} tag 里，
 	 * 所以拦不到；同时它在 {@code bypasses_armor} tag 里，护甲不会把点数折掉，扣的就是标称值。
-	 * 只走 {@code hurtServer} + 现有偏移公式，不动 {@code deltaMovement} 以外的任何东西（不 setPos）。
+	 * 只走 {@code hurt}（1.20.1 没有 hurtServer 这个拆分） + 现有偏移公式，不动 {@code deltaMovement} 以外的任何东西（不 setPos）。
 	 */
 	private final double crashDamageMax;
 	/**

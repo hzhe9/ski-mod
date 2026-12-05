@@ -1,5 +1,6 @@
 package com.hzhe9.skis;
 
+import com.hzhe9.skis.config.SkisConfig;
 import com.hzhe9.skis.util.IdMap;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -24,7 +25,7 @@ import net.minecraft.world.phys.Vec3;
  *   <tr><td>触发条件（2 条）</td>
  *       <td>{@code onGround} 立即跳；离地未满 <b>6 tick</b> 的逗留窗内跳</td></tr>
  *   <tr><td>计时器（4 个）</td>
- *       <td>逗留窗 6 / 输入缓冲 5 / 起跳冷却 10 / 摔倒失控 20（tick；两板同值，常量各自一份）</td></tr>
+ *       <td>逗留窗 6 / 输入缓冲 5 / 起跳冷却 10 / 落地结算最小间隔 20（tick；两板同值，常量各自一份）</td></tr>
  *   <tr><td>状态字段（6 个）</td>
  *       <td>{@code angle} / {@code prevAngle}（渲染插值对）、{@code holdTicks}（连续按住）、
  *       {@code flipStarted}（本段已开翻）、{@code jumpedThisAir}（本段起过跳）、
@@ -45,8 +46,9 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p><b>落地判定</b>：按「与直立的最小角距」—— a ＝ 角度对 360 取模后映射到 (−180,180]，
  * {@code |a| ≤ 该板的 FLIP_LANDING_TOLERANCE_DEGREES}（±45°）＝干净落地（角度归零、不掉速）；
- * 否则＝摔倒：水平速度 ×该板的 {@code CRASH_SPEED_MULTIPLIER}、向上速度归零、进入该板的
- * {@code CRASH_STUN_TICKS}（20）失控（<b>失控期间禁止起跳</b>）。多翻了几圈只要停在直立附近也算净落。
+ * 否则＝摔倒：水平速度 ×该板的 {@code CRASH_SPEED_MULTIPLIER}（0.5）、向上速度归零、按「与直立偏差 / 180」
+ * 比例扣血（<b>摔倒不再进失控</b> —— 惩罚只有「降速 ＋ 扣血」两件事），丢掉的那一份在 2 秒内线性补回
+ * （与净落奖励同一个「落地调整」账本，只是符号相反）。多翻了几圈只要停在直立附近也算净落。
  *
  * <p><b>冷却与落地禁跳</b>：该板的 {@code JUMP_COOLDOWN_TICKS}（10）在起跳成功时置满；落地沿也重新起算，
  * 但<b>只在这一趟腾空里起过跳（{@code jumpedThisAir}）或开过翻（{@code flipStarted}）时</b> ——
@@ -58,7 +60,7 @@ import net.minecraft.world.phys.Vec3;
  * <p><b>两端分工</b>（角度只有客户端知道 —— 服务端拿不到「玩家这一 tick 有没有按住空格」）：
  * <ul>
  *   <li><b>客户端</b> {@link #tickClient}：读本地跳跃键、推进角度、跑落地判定，落地时把<b>最终角度</b>
- *       通过 {@link SkiFlip} 的 C2S 包交给服务端；本地同时按判定结果进失控（观感 / 输入门与服务器一致）。</li>
+ *       通过 {@link SkiFlip} 的 C2S 包交给服务端；<b>本地不进失控</b>（摔倒惩罚只有降速 ＋ 扣血，且只在服务端做）。</li>
  *   <li><b>服务端</b> {@link #tickServer}：只递减失控计时（角度不归它算）；收到包后走
  *       {@link #applyLanding} —— 降速 + {@code hurtMarked}，<b>不 setPos</b>。</li>
  *   <li><b>判定只有一份</b>：{@link #isCleanLanding}。客户端落地与 {@link #applyLanding} 都调它，
@@ -150,7 +152,10 @@ public final class SkiAir {
 		private final double flipLandingToleranceDegrees;
 		/** 摔倒时水平速度保留的比例。 */
 		private final double crashSpeedMultiplier;
-		/** 摔倒后失控多少 tick（转向 / 压刃 / carve / 追视角全部跳过）。 */
+		/**
+		 * 两次空翻落地结算的<b>最小间隔</b>（tick）。<b>原为「摔倒后的失控时长」，失控已从摔倒惩罚里去掉</b> ——
+		 * 现在只被 {@link SkiFlip} 的频率门消费（同一个 id 两次结算至少隔这么久，防「合法角度连发自我扣血」）。
+		 */
 		private final int crashStunTicks;
 		/** 摔倒扣血上限（0 = 关闭）。 */
 		private final double crashDamageMax;
@@ -256,7 +261,7 @@ public final class SkiAir {
 			return crashSpeedMultiplier;
 		}
 
-		/** 摔倒后的失控 tick 数。 */
+		/** 两次空翻落地结算的最小间隔（tick）；仅 {@code SkiFlip} 的频率门消费。 */
 		public int crashStunTicks() {
 			return crashStunTicks;
 		}
@@ -380,7 +385,7 @@ public final class SkiAir {
 	/**
 	 * <b>起跳 —— 本模组接管的唯一入口</b>。两端各调一次，都放在<b>实体 tick 之前</b>：
 	 * 客户端 {@code mixin.client/LocalPlayerJumpMixin}（{@code LocalPlayer#aiStep} 的 HEAD，早于 {@code travel()}）、
-	 * 服务端 {@code SkiGlide.register} 的 {@code START_SERVER_TICK}（读 {@code getLastClientInput().jump()}）。
+	 * 服务端 {@code SkiGlide.register} 的 {@code START_SERVER_TICK}（读 {@code PlayerInput.get(player).jump()}）。
 	 *
 	 * <p><b>为什么两端都要</b>：原版是「这一 tick 写速度 → 这一 tick 立刻位移」；服务端 {@code hurtMarked} 会经
 	 * {@code ServerEntity#sendChanges} 把自己的整份速度发给玩家本人，客户端 {@code Entity#lerpMotion} 是<b>整份覆盖</b>
@@ -412,7 +417,7 @@ public final class SkiAir {
 	 * 但只在这一趟腾空里起过跳</b>（{@code AirState#jumpedThisAir}，本方法起跳成功那一刻置位）<b>或开过翻</b>
 	 * （{@code AirState#flipStarted}）<b>时才 {@code max()} 到满值</b> ——
 	 * 只是从坡上滑落 / 走下台阶 / 掉到地上、全程没起跳也没开翻的，落地<b>不罚</b>。
-	 * 所以跳过 / 翻过之后<b>按住空格也不能落地即跳</b>，要等冷却走完（摔倒另叠 {@code CRASH_STUN_TICKS} 失控）。
+	 * 所以跳过 / 翻过之后<b>按住空格也不能落地即跳</b>，要等冷却走完（摔倒不再另叠失控 —— 惩罚只有降速 ＋ 扣血）。
 	 * 落在 {@code jumpedThisAir} / {@code flipStarted} 上的两个标志各有归属：前者只由本方法置与清，
 	 * 后者仍由 {@code landClient} 在落地时清（本方法<b>不碰</b>它，避免两处写同一个字段）。
 	 * 而且 {@code jumpedThisAir} <b>也只在真落地时才清</b>（不是一 {@code onGround} 就清）：
@@ -665,7 +670,7 @@ public final class SkiAir {
 	 * <p>不管判定结果如何，这里都把 {@code angle} / {@code prevAngle} <b>归 0</b>（下一 tick 起
 	 * {@link SkiAir#angleDegrees} 读到的就是 0），<b>落地即归 0 是两件事共用的</b>：
 	 * ① 身体模型与相机翻转角回到直立（不留半圈的偏角）；② 第一人称相机退回原姿态。
-	 * 与「干净落地 / 摔倒」无关 —— 摔了也只是多进 {@code CRASH_STUN_TICKS} 的失控，角度同样归 0。
+	 * 与「干净落地 / 摔倒」无关 —— 摔了也只是多降一截速、扣一次血（<b>不再进失控</b>），角度同样归 0。
 	 * 落地禁跳不在这里做：{@link #tryJump} 的落地沿会在「这一趟腾空里起过跳或开过翻」时把
 	 * {@code JUMP_COOLDOWN_TICKS} 重新起算（两端各算一次），纯滑落落地不罚。
 	 */
@@ -682,25 +687,24 @@ public final class SkiAir {
 		if (listener != null) {
 			listener.landed(angle, clean);
 		}
-		if (!clean) {
-			state.stunTicks = tuning.crashStunTicks;
-		}
+		// 摔倒<b>不再进失控</b>（用户口径：惩罚只有「降速 ＋ 扣血」）—— 客户端这条路与服务端
+		// {@code applyLanding} 同一口径：两边都不写 {@code stunTicks}，不会有「一边进失控、一边不进」。
 	}
 
 	/**
 	 * <b>服务端落地结算</b>（{@link SkiFlip} 的包处理器调这里）：用同一份 {@link #isCleanLanding} 判定；
 	 * 净落什么都不做；摔倒则水平速度 ×{@code CRASH_SPEED_MULTIPLIER}、<b>向上的速度归零</b>（{@code motion.y = min(motion.y, 0)}）
-	 * ＋ {@code hurtMarked} 并进失控，且 {@code CRASH_DAMAGE_MAX > 0} 时按「与直立偏差 / 180」比例扣血。
+	 * ＋ {@code hurtMarked}（<b>不进失控</b>），且 {@code CRASH_DAMAGE_MAX > 0} 时按「与直立偏差 / 180」比例扣血。
 	 * <b>只走 deltaMovement + hurtMarked + hurtServer，不 setPos</b>。
 	 *
 	 * <p><b>为什么还要抹掉向上的速度</b>：客户端与服务端的 tick 时序（客户端 {@code aiStep} HEAD 先跳、
 	 * 服务端 {@code START_SERVER_TICK} 后跳，落地包还要走一趟网络）可能让「落地那一 tick 的起跳」抢在
-	 * {@code stunTicks} 被置上之前发出 —— 那一下会把玩家再弹起来。这一行把那次弹起吃掉，保证摔倒就是往下走；
-	 * 之后的起跳由 {@link #tryJump} 的 {@code stunTicks > 0} 闸门拦住。
+	 * 落地的下一次判定之前发出 —— 那一下会把玩家再弹起来。这一行把那次弹起吃掉，保证摔倒就是往下走；
+	 * 之后的起跳由落地沿上的 {@code JUMP_COOLDOWN_TICKS}（10 tick）拦住（摔倒<b>不再进失控</b>，没有失控闸门了）。
 	 *
 	 * <p>扣血用的伤害类型是 {@code damageSources().generic()}，不是 {@code fall()} ——
-	 * 本模组的 {@code SnowLanding} 在 {@code hurtServer} 的 ALLOW_DAMAGE 上会取消所有
-	 * {@code DamageTypeTags.IS_FALL} 的伤害（雪 / 冰面落地免伤），用 fall 等于雪地摔倒不掉血。
+	 * 本模组的 {@code SnowLanding} 在 {@code hurt}（1.20.1 没有 hurtServer 这个拆分，ALLOW_DAMAGE 挂在 {@code hurt} 上） 的 ALLOW_DAMAGE 上会取消所有
+	 * {@code DamageTypeTags.IS_FALL} 的伤害（雪面落地免伤；冰面按普通地面处理），用 fall 等于雪地摔倒不掉血。
 	 *
 	 * @return 是否净落
 	 */
@@ -718,18 +722,16 @@ public final class SkiAir {
 		}
 		boolean clean = isCleanLanding(angleDegrees, tuning);
 		if (clean) {
-			// 净落：这一趟真的翻过就起一笔正账本（奖励 ×1.3，多出来的那一份在 2 秒内褪掉）；
-			// flipReward 关掉时 boostFlipLanding 自己按「不做」处理
+			// 净落：这一趟真的翻过就起一笔正账本（奖励 ×1.3，多出来的那一份在 2 秒内线性褪掉）；
+			// flipReward 关掉时倍率按 1.0 处理（boostFlipLanding 自己看配置）
 			boostFlipLanding(player, angleDegrees, tuning);
 			return true;
 		}
-		if (!com.hzhe9.skis.config.SkisConfig.flipPenalty()) {
-			// 惩罚开关关掉：摔倒判定照旧（这一趟不算净落、不给奖励），但整段惩罚不结算 ——
-			// 不降速、不扣血、也不进那 20 tick 的失控；落地角度由客户端那边自己归零。
+		if (!SkisConfig.flipPenalty()) {
+			// 惩罚开关关掉：摔倒判定照旧（角度归零、不奖励），但<b>不</b>降速、<b>不</b>扣血、也<b>不</b>进失控
 			return false;
 		}
-		AirState state = state(player);
-		state.stunTicks = tuning.crashStunTicks();
+		// 摔倒不再进失控（用户口径：惩罚只有「降速 ＋ 扣血」）—— 这里一个 stunTicks 都不写
 		Vec3 motion = player.getDeltaMovement();
 		double before = motion.horizontalDistance();   // 摔倒前的水平速度：负账本要补回的就是这一份
 		player.setDeltaMovement(motion.x * tuning.crashSpeedMultiplier, Math.min(motion.y, 0.0D),
@@ -742,12 +744,12 @@ public final class SkiAir {
 		SkiGlide.applyCrashMomentum(player);
 		// 负账本：这一下丢掉的那一份（after − before）交给 SkiGlide，在 LANDING_ADJUST_TICKS
 		// （40 tick ＝ 2 秒）里每 tick 线性补回一点，同时作用于实际速度与动量 ——
-		// 所以摔倒后速度先真的降到 50%，再沿直线回到摔倒前的速度。
+		// 所以摔倒后速度先真的降到 50%，再沿直线回到摔倒前的速度（这段<b>不是</b>失控 —— 摔倒不再进失控）。
 		SkiGlide.startLandingAdjust(player, before * tuning.crashSpeedMultiplier - before);
 		if (tuning.crashDamageMax() > 0.0D) {
 			double missing = Math.abs(uprightOffsetDegrees(angleDegrees)) / 180.0D;
 			// 伤害类型必须是 generic（不能是 fall）：SnowLanding 在 hurtServer 的 ALLOW_DAMAGE 上
-			// 对 DamageTypeTags.IS_FALL 一律取消（雪 / 冰面、或 60 tick 内踩过雪）—— 用 fall 的话
+			// 对 DamageTypeTags.IS_FALL 一律取消（雪面上、或 60 tick 内踩过雪；冰面不算）—— 用 fall 的话
 			// 雪地上的摔倒一点血都不掉。generic 不在 is_fall 里（拦不到），又在 bypasses_armor 里
 			// （护甲不折这 4 点），所以扣的就是标称值。
 			player.hurt(player.damageSources().generic(),
@@ -759,9 +761,10 @@ public final class SkiAir {
 	/**
 	 * <b>净落奖励：翻完正中落地 → 水平速度 ×{@code flipLandingBoostMultiplier}（1.3），多出来的那一份在 2 秒内线性褪掉</b>。
 	 *
-	 * <p>判据两条，任一不满足就一点速度都不动：
+	 * <p>判据三条，任一不满足就一点速度都不动：
 	 * <ol>
 	 *   <li>{@code tuning.flipLandingBoostMultiplier() > 1.0}（关掉时传 1.0）；</li>
+	 *   <li>{@code SkisConfig.flipReward()} 为真（配置里关掉「空翻成功奖励」时整份不结算）；</li>
 	 *   <li><b>这一趟真的翻过</b> —— 落地角度与直立的最小角距 {@code ≠ 0}。从没转过的人落地角度恒为 0
 	 *       （角度每 tick 加 {@code FLIP_DEGREES_PER_TICK} 16°，0 只出现在没开翻的情形），所以
 	 *       「纯滑落 / 走下台阶 / 小跳落地」不会被奖励。翻满一圈（0 mod 360）也按此判，
@@ -780,7 +783,7 @@ public final class SkiAir {
 	 */
 	private static void boostFlipLanding(ServerPlayer player, double angleDegrees, Tuning tuning) {
 		double multiplier = tuning.flipLandingBoostMultiplier();
-		if (!(multiplier > 1.0D) || !com.hzhe9.skis.config.SkisConfig.flipReward()) {
+		if (!(multiplier > 1.0D) || !SkisConfig.flipReward()) {
 			return;   // 关闭（含 NaN）/ 配置里关掉「空翻成功奖励」：什么都不做
 		}
 		if (Math.abs(uprightOffsetDegrees(angleDegrees)) < 1.0E-9D) {
@@ -798,7 +801,6 @@ public final class SkiAir {
 		// 额外的那一份不在落地这一 tick 留下永久收益：作为正账本交给 SkiGlide 在 2 秒内逐 tick 线性褪掉
 		SkiGlide.startLandingAdjust(player, after - before);
 	}
-
 	/**
 	 * 渲染用：当前翻滚角（度）按 {@code partialTick} 在「上一 tick / 本 tick」之间插值。
 	 * 没有状态（没穿板 / 还没 tick 过）返回 0 ＝不转。
@@ -822,7 +824,7 @@ public final class SkiAir {
 	 * <b>这一趟腾空是「跳起来的」且还没落地</b>吗（客户端那张表的 {@code jumpedThisAir}）。
 	 *
 	 * <p>只给<b>滑行音效</b>用（{@code client/GlideSounds}）：用户 2026-11-24 的口径是「只要跳起来了，
-	 * 不管离地多高都没声，落地后才回到 1.5 格规则」—— 所以这个标志是「起跳置位、真落地清零」，
+	 * 不管离地多高都没声，落地后才回到 2 格规则」—— 所以这个标志是「起跳置位、真落地清零」，
 	 * 与「离地多高」无关（高度那条由 {@code GlideSounds.GROUND_RANGE} 管）。
 	 *
 	 * <p>口径与 {@link #airPoseBlend} 同一个字段：坡面抖 1~2 tick 的假贴地不算落地
@@ -884,7 +886,10 @@ public final class SkiAir {
 	}
 
 	/**
-	 * 这个实体现在是不是在摔倒的失控里（转向 / 压刃 / carve / 追视角的入口按它跳闸）。
+	 * 这个实体现在是不是在失控里（转向 / 压刃 / carve / 追视角的入口按它跳闸）。
+	 *
+	 * <p><b>摔倒已经不再置失控</b>（用户口径：惩罚只有降速 ＋ 扣血）—— 机制本身保留，计时仍由
+	 * {@link #tickClient} / {@link #tickServer} 递减，只是目前没有路径再把它置上；调用方一行没改。
 	 *
 	 * <p>两张表<b>任一</b> {@code stunTicks > 0} 即为 true：调用方（{@code SnowboardControl#isCarving}、
 	 * {@code AlpineSkiControl} 的转向入口）两端都会调，而单机下两端共用同一 entity id ——

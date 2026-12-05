@@ -23,12 +23,13 @@ import net.minecraft.world.entity.player.Player;
  * ③ <b>伤害类型属于摔落</b>（{@link DamageTypeTags#IS_FALL}；别的伤害一律放行）。
  * 满足后再看落点，两条判定<b>取或</b>：
  * <ul>
- *   <li><b>落点本身就是雪 / 冰面</b>（{@link SkiGlide#isSnowLanding}：脚底格、上一格、下两格任一是雪 / 冰）。
+ *   <li><b>落点本身就是雪面</b>（{@link SkiGlide#isSnowLanding}：脚底格、上一格、下两格任一是雪；只认雪，
+ *       冰面按普通地面处理，落地照旧结算摔伤）。
  *       落地那一 tick 脚就踩在雪上，本身就属于「踩在雪地上」，所以这条原样保留 —— 也是记录表里没有这个玩家
  *       （从没被 tick 记到）时的兜底。比「能不能滑」的判定宽：石头上铺一层雪（0.125 格）也算雪面。</li>
  *   <li><b>落地时距上次「真的踩在雪地上」不超过 {@link #SNOW_GRACE_TICKS} 个 tick</b>（60 tick = 3 秒）。
  *       记录由 {@link #register()} 里挂的 {@code END_SERVER_TICK} 钩子维护：玩家穿着板、{@code onGround()}
- *       且脚下是雪 / 冰（同一个 {@code isSnowLanding}）时才把当前 {@code level().getGameTime()}
+ *       且脚下是雪（同一个 {@code isSnowLanding}；冰面不算）时才把当前 {@code level().getGameTime()}
  *       写进 {@link #LAST_SNOW_TICK}。于是「从雪坡冲下来、腾空两秒、摔在石头上」免伤；
  *       「在石头地上站够 3 秒再摔」照旧掉血。不用「离地几格内」或射线判贴地 —— 判据的字面是「踩在雪地上过」。</li>
  * </ul>
@@ -49,13 +50,13 @@ public final class SnowLanding {
 	/** 记录表上限；超了整表清空（与 {@code SkiBoost.MAX_ENTRIES} 同为 64，本类不走 {@link com.hzhe9.skis.util.IdMap}）。 */
 	private static final int MAX_ENTRIES = 64;
 
-	/** 玩家 id → 最后一次「穿着板、站在地上、脚下是雪 / 冰」的游戏时间（tick）。 */
+	/** 玩家 id → 最后一次「穿着板、站在地上、脚下是雪」的游戏时间（tick）。 */
 	private static final Map<Integer, Long> LAST_SNOW_TICK = new ConcurrentHashMap<>();
 
 	private SnowLanding() {
 	}
 
-	/** 服务端 tick 结束：记一次「此刻真的踩在雪地上」：穿板 + onGround + 脚下是雪 / 冰。 */
+	/** 服务端 tick 结束：记一次「此刻真的踩在雪地上」：穿板 + onGround + 脚下是雪（冰面不算）。 */
 	public static void onServerTickEnd(MinecraftServer server) {
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			Integer id = player.getId();
