@@ -12,7 +12,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-ROOT = Path(r"D:/hermes/item/game/ski-mod-1.20.1")
+ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "forge/build/libs/skis-1.2-1.20.1-forge.jar"
 
 METHOD_RE = re.compile(r'method\s*=\s*"([^"]*)"')
