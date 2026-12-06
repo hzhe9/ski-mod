@@ -374,6 +374,52 @@ public class SkisClient {
 	}
 
 	/**
+	 * <b>刹车斜坡的起点采样 —— 必须早于 {@code travel()}</b>（{@code LocalPlayer#aiStep} 的 HEAD）。
+	 *
+	 * <p><b>为什么 S₀ 只能在这里记</b>：原版 {@code travel()} 内部每 tick 有一次地面摩擦
+	 * （滑度 0.6 × 0.91 ＝ 0.546），会把水平速度砍掉 45%。以前第一次采样放在
+	 * {@link #tickBrakeAfterTravel}（{@code aiStep} RETURN，travel 之后），记下的起点已经是
+	 * 「按下前速度的 51%」—— 第一 tick 就掉掉近一半，之后才按 0.93 的等比慢慢减。
+	 * 用户实测的「先大减速、然后再均匀减速」就是这一个采样点错位。
+	 *
+	 * <p>只在<b>还没有斜坡</b>时采一次（{@link #BRAKE_RAMP_DIR} 里没有这条 id）；
+	 * 没在刹、正在保持段、或已经脱板，都顺手把整条斜坡清掉，下一次按下重新采样。
+	 * 方向也在这一刻定住：摩擦只按比例缩、不改方向，所以与 travel 之后取到的是同一个单位向量。
+	 */
+	public static void captureBrakeEntry(LocalPlayer self) {
+		if (self == null) {
+			return;
+		}
+		int id = self.getId();
+		if (!SkisMod.isSkiMotionActive(self)) {
+			forgetBrakeRamp(id);
+			return;
+		}
+		boolean board = SnowboardControl.isSnowboard(self);
+		if (!board && AlpineSkiControl.isBrakeHolding(self)) {
+			forgetBrakeRamp(id);   // 保持段：这一 tick 由 applyBrake 锁 0，不采起点
+			return;
+		}
+		boolean braking = board
+				? SnowboardControl.isBrakingInput(self, self.input.keyPresses, true)
+				: AlpineSkiControl.isBrakingInput(self, self.input.keyPresses);
+		if (!braking) {
+			forgetBrakeRamp(id);   // 没在刹：清掉，下一次按下重新采
+			return;
+		}
+		if (BRAKE_RAMP_DIR.containsKey(id)) {
+			return;   // 已经在斜坡里：只采进入刹车的那一次
+		}
+		Vec3 motion = self.getDeltaMovement();
+		double speed = motion.horizontalDistance();
+		BRAKE_RAMP_DIR.put(id, speed > 1.0E-6D
+				? new Vec3(motion.x / speed, 0.0D, motion.z / speed)
+				: Vec3.ZERO);
+		BRAKE_RAMP_SPEED.put(id, speed);
+		BRAKE_RAMP_TICKS.put(id, 0);
+	}
+
+	/**
 	 * <b>刹车斜坡：在 {@code travel()} 之后接管速度</b>（双板 S / W、单板反向 A / D 共用这条）。
 	 *
 	 * <p>为什么必须在位移之后：26.2 本机玩家是客户端权威，原版 {@code travel()} 每 tick
@@ -381,11 +427,11 @@ public class SkisClient {
 	 * 会被同一 tick 的 travel 碾过（日志：0.2951 → 0.1023 → 0.0194）。所以输入已在
 	 * {@code ClientInputMixin} 里整份清零，速度在 {@code aiStep} 的 RETURN 直接写。
 	 *
-	 * <p>算法：记下按下那一刻的水平单位方向与 S₀，第 n 个刹车 tick 写
-	 * {@code S_n = S₀ × 比例^n}，方向固定为按下那一刻的单位向量、{@code y} 不动；
-	 * 比例按板取（{@link AlpineSkiControl#brakeDecay()} / {@link SnowboardControl#brakeDecay()}，都是 0.95，
-	 * 满速约 73 tick ＝ 3.65 s 落到 0.02）。S 归 0 后：双板交给 {@link AlpineSkiControl#startBrakeHold}
-	 * （保持段锁 0），单板直接放掉（速度为 0，{@code isBrakingInput} 自然失效）。
+	 * <p>算法：起点方向与 S₀ 由 {@link #captureBrakeEntry} 在 travel 之前记下，
+	 * 第 n 个刹车 tick 写 {@code S_n = S₀ × 比例^n}（比例按板取，见
+	 * {@link AlpineSkiControl#brakeDecay()} / {@link SnowboardControl#brakeDecay()}），
+	 * 方向固定为进入刹车那一刻的单位向量、{@code y} 不动。
+	 * S 归 0 后：双板交给 {@link AlpineSkiControl#startBrakeHold}（保持段锁 0），单板直接放掉。
 	 * 没在刹（松手）就只清状态、<b>不写速度</b> —— 松手就保持当前值。
 	 */
 	public static void tickBrakeAfterTravel(LocalPlayer self) {
@@ -417,7 +463,8 @@ public class SkisClient {
 		double s0;
 		int n;
 		if (dir == null) {
-			// 首次进入：记下这一刻的水平方向与 S₀（n 从 0 起）
+			// 兜底（正常情况下 HEAD 的 captureBrakeEntry 已经采过，这里进不来）：
+			// 拿 travel 之后的速度当起点 —— 会被摩擦砍掉 45%，但至少不会完全不刹。
 			double speed = motion.horizontalDistance();
 			dir = speed > 1.0E-6D ? new Vec3(motion.x / speed, 0.0D, motion.z / speed) : Vec3.ZERO;
 			s0 = speed;
