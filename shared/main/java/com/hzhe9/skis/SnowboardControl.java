@@ -918,17 +918,22 @@ public final class SnowboardControl {
 	}
 
 	/**
-	 * <b>单板刹车：每 tick 保留的速度比例</b>（<b>0.95</b> ＝ 每 tick 掉 5%，满速约 73 tick ＝ 3.65 s 落到 0.02）。
+	 * <b>单板刹车：每 tick 保留的速度比例</b>（<b>0.93</b> ＝ 每 tick 保留 93%、掉 7%）。
 	 *
 	 * <p>与双板同一个口径（{@code AlpineSkiControl#BRAKE_DECAY}）：<b>按比例</b>而不是线性减量 ——
 	 * 线性减量的刹停时间跟初速成正比，低速时一两 tick 就归零（用户实测「0.3 秒就停」）；
-	 * 比例衰减与初速无关，0.85 与 0.44 都在 20 tick 左右停住。
+	 * 比例衰减的刹停时间只跟初速的对数有关。
 	 * 刹车动作 ＝ <b>反向侧压</b>：左滑时按 D、右滑时按 A（判据见 {@link #isBrakingInput}）。
+	 *
+	 * <p><b>现行时长（满速刹到 0.02）</b>：<b>单板满速 0.55 约 45.7 tick（2.28 s）</b>、
+	 * 单板常见巡航 0.30 约 37.3 tick（1.87 s）；双板同一套说法（0.85 约 51.7 tick ＝ 2.58 s、
+	 * 0.45 约 42.9 tick ＝ 2.15 s）。<b>想更慢改大、想更利落改小</b>，只改这一个数；
+	 * 上限 1.0 ＝ 每 tick 保留 100%，速度永不衰减 ＝ <b>刹车失效</b>。
 	 *
 	 * <p>旧实现是「撤掉动量托底、让原版方块摩擦（0.546/tick）当刹车片」：满速 5.5 tick（0.27 s）就停，
 	 * 而且这个速度不可调（摩擦值埋在原版 {@code travel} 里）。现在由本常量决定，写入点在 travel 之后。
 	 */
-	private static final double BRAKE_DECAY = 0.95D;
+	private static final double BRAKE_DECAY = 0.93D;
 
 	/** 单板：刹车时每 tick 保留的速度比例（见 {@link #BRAKE_DECAY}）。 */
 	public static double brakeDecay() {
