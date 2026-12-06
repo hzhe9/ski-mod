@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
@@ -58,6 +59,13 @@ public final class SkiBoost {
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			if (player.getAbilities().flying) {
 				// 创造飞行：已有冲刺 / 待出力一律清掉，也不发力 —— 飞行完全按原版走。
+				PENDING.remove(player.getId());
+				ACTIVE.remove(player.getId());
+				continue;
+			}
+			// 脚上没穿本模组的板（撑完杖又把板脱了 / 本来就没穿）：冲刺整段作废，
+			// 否则「右键撑杖 → 立刻脱板」还能靠 already 在跑的这段时间继续被推着走。
+			if (!SkisMod.isSkiFeet(player.getItemBySlot(EquipmentSlot.FEET))) {
 				PENDING.remove(player.getId());
 				ACTIVE.remove(player.getId());
 				continue;
@@ -139,6 +147,9 @@ public final class SkiBoost {
 	public static void burst(Player player) {
 		if (player.getAbilities().flying) {
 			return;   // 创造飞行：不进 pending，也不给任何冲量（手感完全按原版飞行）
+		}
+		if (!SkisMod.isSkiFeet(player.getItemBySlot(EquipmentSlot.FEET))) {
+			return;   // 脚上没穿本模组的板：撑杖不产生任何冲量（穿板才生效）
 		}
 		if (SnowboardControl.isSnowboard(player)) {
 			return;   // 单板站定：撑杖也不给冲刺
