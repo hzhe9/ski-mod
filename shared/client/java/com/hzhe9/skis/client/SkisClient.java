@@ -445,48 +445,35 @@ public class SkisClient {
 	}
 
 	/**
-	 * <b>刹车斜坡的起点采样 —— 必须早于 {@code travel()}</b>（{@code LocalPlayer#aiStep} 的 HEAD）。
+	 * 本 tick 进 {@code aiStep}（travel 之前）那一刻的水平速度（按实体 id 记，纯客户端）。
 	 *
-	 * <p><b>为什么 S₀ 只能在这里记</b>：原版 {@code travel()} 内部每 tick 有一次地面摩擦
-	 * （滑度 0.6 × 0.91 ＝ 0.546），会把水平速度砍掉 45%。以前第一次采样放在
-	 * {@link #tickBrakeAfterTravel}（{@code aiStep} RETURN，travel 之后），记下的起点已经是
-	 * 「按下前速度的 51%」—— 第一 tick 就掉掉近一半，之后才按比例慢慢减。
+	 * <p><b>为什么必须单独记这份</b>：斜坡的起点只能用这个值。{@code travel()} 内部每 tick 一次地面摩擦
+	 * （0.6 × 0.91 ＝ 0.546）会把水平速度砍掉 45%，而这个速度随后会被服务端速度包补回来 ——
+	 * 也就是说「本 tick 真正该接着用的速度」只存在于 travel 之前。
 	 *
-	 * <p>只在<b>还没有斜坡</b>时采一次；没在刹、正在保持段、或已经脱板，都顺手把整条斜坡清掉。
-	 * 方向也在这一刻定住：摩擦只按比例缩、不改方向，与 travel 之后取到的是同一个单位向量。
+	 * <p><b>为什么不在这里判刹车</b>：{@code aiStep} HEAD 读到的键态是<b>上一 tick</b> 的
+	 * （{@code input.tick()} 在 aiStep 内部才跑），实测按下 S 的那一 tick 这里仍判 false，
+	 * 于是采样被跳过、斜坡退回按 travel 之后的速度起算 —— 玩家看到的就是「按下瞬间掉近一半」。
+	 * 所以这里<b>无条件</b>记速度，判据一律留给 RETURN（那时键态已是本 tick 的）。
 	 */
-	public static void captureBrakeEntry(LocalPlayer self) {
+	private static final Map<Integer, Double> TICK_START_SPEED = new HashMap<>();
+
+	/**
+	 * <b>记下本 tick 进 aiStep 那一刻的水平速度</b>（{@code aiStep} HEAD 调用，早于 {@code travel()}）。
+	 *
+	 * <p>只做记录，不判刹车（理由见 {@link #TICK_START_SPEED}）。脱板时把这份与斜坡状态一起丢掉。
+	 */
+	public static void recordTickStart(LocalPlayer self) {
 		if (self == null) {
 			return;
 		}
 		int id = self.getId();
 		if (!SkisMod.isSkiMotionActive(self)) {
+			TICK_START_SPEED.remove(id);
 			forgetBrakeRamp(id);
 			return;
 		}
-		boolean board = SnowboardControl.isSnowboard(self);
-		if (!board && AlpineSkiControl.isBrakeHolding(self)) {
-			forgetBrakeRamp(id);   // 保持段：这一 tick 由 applyBrake 锁 0，不采起点
-			return;
-		}
-		SkiKeys keys = keysOf(self);
-		boolean braking = board
-				? SnowboardControl.isBrakingInput(self, keys, true)
-				: AlpineSkiControl.isBrakingInput(self, keys);
-		if (!braking) {
-			forgetBrakeRamp(id);   // 没在刹：清掉，下一次按下重新采
-			return;
-		}
-		if (BRAKE_RAMP_DIR.containsKey(id)) {
-			return;   // 已经在斜坡里：只采进入刹车的那一次
-		}
-		Vec3 motion = self.getDeltaMovement();
-		double speed = motion.horizontalDistance();
-		BRAKE_RAMP_DIR.put(id, speed > 1.0E-6D
-				? new Vec3(motion.x / speed, 0.0D, motion.z / speed)
-				: Vec3.ZERO);
-		BRAKE_RAMP_SPEED.put(id, speed);
-		BRAKE_RAMP_TICKS.put(id, 0);
+		TICK_START_SPEED.put(id, self.getDeltaMovement().horizontalDistance());
 	}
 
 	/**
@@ -533,12 +520,14 @@ public class SkisClient {
 		double s0;
 		int n;
 		if (dir == null) {
-			// 兜底（正常情况下 HEAD 的 captureBrakeEntry 已经采过，这里进不来）：
-			// 拿 travel 之后的速度当起点 —— 会被摩擦砍掉 45%，但至少不会完全不刹。
+			// 首次进入刹车：起点取「本 tick 进 aiStep 那一刻（travel 之前）的速度」——
+			// 那是唯一没被地面摩擦砍掉 45% 的值（见 TICK_START_SPEED）；取不到才退回当前速度。
 			double speed = motion.horizontalDistance();
+			double start = TICK_START_SPEED.getOrDefault(id, speed);
+			double entry = start > 1.0E-6D ? start : speed;
 			dir = speed > 1.0E-6D ? new Vec3(motion.x / speed, 0.0D, motion.z / speed) : Vec3.ZERO;
-			s0 = speed;
-			n = 0;
+			s0 = entry;
+			n = 1;   // 进入这一 tick 本身也走一次衰减：S₁ = S₀ × 比例
 			BRAKE_RAMP_DIR.put(id, dir);
 			BRAKE_RAMP_SPEED.put(id, s0);
 		} else {
@@ -576,6 +565,7 @@ public class SkisClient {
 	 */
 	private static void resetWorldState() {
 		SnowSpray.forgetAll();
+		TICK_START_SPEED.clear();   // 换世界 / 换维度：这张表按实体 id 记，旧 id 不再回来
 		SkiState.clear();
 		SnowboardControl.forgetAll(true);
 		AlpineSkiControl.forgetBodyAll(true);

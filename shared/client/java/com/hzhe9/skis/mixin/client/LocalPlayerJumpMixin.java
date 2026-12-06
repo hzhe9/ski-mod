@@ -42,10 +42,10 @@ public abstract class LocalPlayerJumpMixin {
 		// 1.20.1 的 LocalPlayer.input 是公开字段（jumping = 空格），永不为 null
 		boolean holdingJump = self.input != null && self.input.jumping;
 		SkiAir.tryJump(self, SkiAir.tuning(self), holdingJump, self.onGround());
-		// <b>刹车起点采样（两块板共用）</b>：必须在 travel 之前、且在 applyBrake 之前 ——
-		// 否则记下的是被地面摩擦（0.546/tick）砍过 45% 的速度，第一 tick 就掉一半。
+		// <b>刹车斜坡起点</b>：无条件记下本 tick 进 aiStep 那一刻（travel 之前）的速度 ——
+		// HEAD 处的键态是上一 tick 的，不能拿它判「这一 tick 是否在刹」（实测按下那一 tick 仍判 false）。
 		if (SkisMod.isSkiMotionActive(self)) {
-			SkisClient.captureBrakeEntry(self);
+			SkisClient.recordTickStart(self);
 		}
 		// 双板：<b>刹车</b>（按下即线性减速、掉多少留多少）—— 必须先于回正、且都在 travel 之前：
 		// ① 回正在刹车 tick 本来就跳过（isBrakingInput），保持段也要跳过（canAlignOnGround 里查保持表），
