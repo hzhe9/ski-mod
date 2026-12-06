@@ -1,12 +1,14 @@
 package com.hzhe9.skis.item;
 
 import com.hzhe9.skis.SkiBoost;
+import com.hzhe9.skis.SkisMod;
 import com.hzhe9.skis.SwingHooks;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -28,6 +30,12 @@ public class SkiPoleItem extends Item {
 	@Override
 	public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
 		ItemStack stack = player.getItemInHand(hand);
+
+		// 只有脚上穿着本模组的板时撑杖才生效：没穿板右键什么都不发生
+		// （不摆臂、不出声、不进冷却）—— 否则站在雪地上空手也能被杖推着走。
+		if (!SkisMod.isSkiFeet(player.getItemBySlot(EquipmentSlot.FEET))) {
+			return InteractionResultHolder.pass(stack);
+		}
 
 		if (player.getCooldowns().isOnCooldown(stack.getItem())) {
 			return InteractionResultHolder.fail(player.getItemInHand(hand));
