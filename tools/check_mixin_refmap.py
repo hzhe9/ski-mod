@@ -52,7 +52,6 @@ def keys_match(key, token):
         return True
     if key.startswith(token + "("):
         return True
-    # target 形如 Lowner;name(desc)ret
     if token.startswith("L") and ";" in token:
         owner, rest = token.split(";", 1)
         if key == token:
@@ -121,11 +120,9 @@ def main():
             if short not in cfg_classes(cfg):
                 unknown_class.append(f"{refmap_name}: {cls}")
 
-    # C: 每条映射右侧必须是 SRG 成员名
     for rm_name, rm in refmaps.items():
         for cls, mapping in rm["mappings"].items():
             for k, v in mapping.items():
-                # 形如 Lowner;member(desc)ret —— 取第一个 ';' 之后的成员名（描述符里还有 ';'）
                 member = v.split(";", 1)[1] if ";" in v else v
                 member = member.split("(")[0]
                 if not SRG_RE.fullmatch(member):

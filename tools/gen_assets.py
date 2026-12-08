@@ -50,7 +50,6 @@ TEX_ITEM = os.path.join(ASSETS, "textures", "item")
 TEX_ENTITY = os.path.join(ASSETS, "textures", "entity")
 ICON = os.path.join(ASSETS, "icon.png")
 
-# 与款式无关的固定配色（滑雪杖）
 SHAFT = (198, 208, 216, 255)
 SHAFT_HI = (235, 242, 249, 255)
 GRIP = (36, 40, 45, 255)
@@ -58,9 +57,6 @@ GRIP_HI = (86, 94, 104, 255)
 BASKET = (255, 138, 40, 255)
 BASKET_DK = (196, 90, 16, 255)
 
-# ---------------------------------------------------------------- 款式表
-# ops = [(l0, l1, w0, w1, color)]：l=1 是板头侧、w=0/1 是板的两侧；按顺序覆盖，后者优先。
-# 靴子跟着款式走：boot = 鞋身、boot_hi = 鞋口/脚踝、buckle = 卡扣。
 VARIANTS = [
     dict(key="wood", zh="木纹", en="Wood Grain",
          top=(150, 102, 58),
@@ -113,7 +109,7 @@ VARIANTS = [
          boot=(48, 44, 40), boot_hi=(226, 206, 166), buckle=(40, 36, 32),
          icon=dict(main=(226, 206, 166), accent=(40, 36, 32), tip=(226, 206, 166), binding=(40, 36, 32))),
 ]
-BASE_KEY = "wood"      # 基础款：注册 id 的默认模型 / 贴图不带后缀
+BASE_KEY = "wood"
 
 
 def blank(w=16, h=16):
@@ -164,12 +160,12 @@ def ski_board(v):
     """双板脚上模型贴图（128x32）：雪鞋 + 板身 box(3,1,24) + 板头 box(3,1,2)。"""
     img = blank(128, 32)
     draw_boot(img, v)
-    paint_top(img, (44, 0, 47, 24), v, twin=False)     # 板面
-    fill(img, 47, 0, 50, 24, v["base"])                # 板底
-    fill(img, 20, 24, 74, 25, v["side"])               # 板侧一圈
-    fill(img, 39, 24, 44, 25, v["nose_side"])          # 西长边靠板头（它的 u 高端＝板头侧）
-    fill(img, 47, 24, 52, 25, v["nose_side"])          # 东长边（它的 u 低端是板头）
-    fill(img, 20, 26, 30, 30, v["tip"])                # 板头上翘
+    paint_top(img, (44, 0, 47, 24), v, twin=False)
+    fill(img, 47, 0, 50, 24, v["base"])
+    fill(img, 20, 24, 74, 25, v["side"])
+    fill(img, 39, 24, 44, 25, v["nose_side"])
+    fill(img, 47, 24, 52, 25, v["nose_side"])
+    fill(img, 20, 26, 30, 30, v["tip"])
     fill(img, 22, 26, 25, 28, v["tip_up"])
     return img
 
@@ -178,12 +174,12 @@ def snowboard_sheet(v):
     """单板脚上模型贴图（128x32）：雪鞋 + 板身 box(5.76,1,22) + 板头/板尾 box(5.76,1,2) 各一（twin-tip）。"""
     img = blank(128, 32)
     draw_boot(img, v)
-    fill(img, 47, 0, 54, 22, v["base"])                # 板底：u47.76..53.52（先画底）
-    paint_top(img, (42, 0, 48, 22), v, twin=True)      # 板面（两头镜像）：宽 5.76 → u42..47.76，画到 48；后画，盖掉与板底重叠的 0.24px
-    fill(img, 20, 22, 76, 23, v["side"])               # 板侧一圈（2d+2w = 55.52 → 画到 76）
-    for y0 in (0, 4):                                  # 板头 / 板尾同款
-        fill(img, 90, y0, 106, y0 + 3, v["tip"])       # 翘头侧带 2d+2w = 15.52 → 画到 106
-        fill(img, 92, y0, 98, y0 + 2, v["tip_up"])     # 翘头板面 d..d+w = 2..7.76 → 画到 98
+    fill(img, 47, 0, 54, 22, v["base"])
+    paint_top(img, (42, 0, 48, 22), v, twin=True)
+    fill(img, 20, 22, 76, 23, v["side"])
+    for y0 in (0, 4):
+        fill(img, 90, y0, 106, y0 + 3, v["tip"])
+        fill(img, 92, y0, 98, y0 + 2, v["tip_up"])
     return img
 
 
@@ -245,8 +241,6 @@ def main():
         sfx = "" if v["key"] == BASE_KEY else "_" + v["key"]
         outputs[os.path.join(TEX_ENTITY, f"ski_board{sfx}.png")] = ski_board(v)
         outputs[os.path.join(TEX_ENTITY, f"snowboard{sfx}.png")] = snowboard_sheet(v)
-        # 同名副本进 textures/item/：**物品模型只能引用织进物品图集的贴图**（textures/entity/ 不进图集，
-        # 引用它 = 图标紫黑缺失；脚上模型走实体渲染器直接读文件，不受影响）。两份内容始终一致。
         outputs[os.path.join(TEX_ITEM, f"ski_board{sfx}.png")] = ski_board(v)
         outputs[os.path.join(TEX_ITEM, f"snowboard{sfx}.png")] = snowboard_sheet(v)
     for path, image in outputs.items():
