@@ -84,9 +84,9 @@ mixin {
 	config 'skis.client.mixins.json'
 }
 
-version = "${project.mod_version}-${project.minecraft_version}-forge"
+version = "${project.minecraft_version}-forge"
 base {
-	archivesName = 'skis'
+	archivesName = "ModernSkis_${project.mod_version}"
 }
 
 processResources {
