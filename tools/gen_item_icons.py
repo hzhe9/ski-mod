@@ -26,7 +26,7 @@ import math
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 仓库根（本脚本在 tools/ 下）
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _src_main(root):
@@ -41,31 +41,18 @@ RES = os.path.join(_src_main(ROOT), "resources", "assets", "skis")
 MODELS = os.path.join(RES, "models", "item")
 
 ENTITIES = os.path.join(RES, "textures", "entity")
-TEX_W, TEX_H = 128, 32          # 脚上贴图尺寸
-TEX_PER_UNIT_U = TEX_W / 16.0   # u：1 名义单位 = 8 像素
-TEX_PER_UNIT_V = TEX_H / 16.0   # v：1 名义单位 = 2 像素
+TEX_W, TEX_H = 128, 32
+TEX_PER_UNIT_U = TEX_W / 16.0
+TEX_PER_UNIT_V = TEX_H / 16.0
 
 VARIANTS = ["wood", "graphite", "topo", "brushed", "neon", "leopard"]
 BASE = "wood"
 
-# 图标的显示变换（GUI 里那一眼的角度）—— 只旋转不缩放，缩放交给几何体自己
-# ⚠ 旋转顺序 = 先 Z 再 Y 后 X（见 rot_vec；实机三轮才试对）：
-#   rx=-90 + rz=170：花纹面朝镜头、上下与首版一致；rx 翻号会露出底面，rz 差 180° 上下会颠倒。
 GUI_DISPLAY = {
     "modern_ski": {"rotation": [-90, 20, 170], "translation": [0, 0, 0], "scale": [1, 1, 1]},
     "snowboard": {"rotation": [-90, 20, 170], "translation": [0, 0, 0], "scale": [1, 1, 1]},
 }
 
-# 手上/地面用 display（*_hand.json 专用）。
-# 姿态（用户 2026-10-12 定案）：
-#   - 1 人称：竖持 A [90,0,0]（板面朝外、板竖起来），pos/scale 照滑雪杖手上那套换算（实机验证过）。
-#   - 3 人称：**现实里的夹板拿法** —— 板竖着夹在**手臂内侧与身体之间**：
-#     rotation [90,0,±90] 把板面转到侧向（右 [90,0,-90]、左手镜像 [90,0,90] —— 正反面按用户实机反馈翻转过一次，
-#     translation x=-2 朝手臂内侧收（实测 +2 会落到手臂外侧 → 取反；左手由 applyLeftHandFix
-#     自动镜像，同一个 json 值两侧语义对称 → 两侧都在内侧）、
-#     y=+1 把板心从手位抬到胸口/腋下（8×0.85+1 ≈ 比手高 0.5 m）、z=0.5 收回体前平面。
-#     依据：原版左右手 json 平移值相同、靠引擎镜像 translation.x（Forge 补丁参数 applyLeftHandFix），
-#     所以 x=侧向(引擎镜像)、y=上、z=前；旋转按原版惯例在 json 里手动镜像 ry/rz。
 HAND_DISPLAY = {
     "thirdperson_righthand": {"rotation": [90, 0, -90], "translation": [-2, 1, 0.5], "scale": [0.85, 0.85, 0.85]},
     "thirdperson_lefthand": {"rotation": [90, 0, 90], "translation": [-2, 1, 0.5], "scale": [0.85, 0.85, 0.85]},
@@ -73,20 +60,16 @@ HAND_DISPLAY = {
     "firstperson_lefthand": {"rotation": [90, 0, 0], "translation": [1.13, -4, 1.13], "scale": [0.75, 0.75, 0.75]},
 }
 
-# 图标里要不要带雪鞋：不带 = 只看板子（小尺寸下更清楚，与原来的 2D 图标观感一致）；
-# 带 = 连两只雪鞋一起，更像脚上那一套。
 WITH_BOOTS = False
 
 
-# ----------------------------------------------------------------- 实体空间几何
-# (texOffs_u, texOffs_v, mnx, mny, mnz, dx, dy, dz, [绕 y 的角度])
 def ski_boxes(side):
     """双板：单侧 = 雪鞋 + 板身 + 板头。side = +1 / -1 决定横向位置。"""
     x = 2.8 * side
     return [
-        (0, 0, x - 2.0, 18.0, -2.05, 4, 6, 4, 0.0),     # 雪鞋（z 0.05 躲共面）
-        (20, 0, x - 1.5, 23.0, -12.0, 3, 1, 24, 0.0),   # 板身
-        (20, 26, x - 1.5, 22.3, -14.0, 3, 1, 2, 0.0),   # 板头上翘
+        (0, 0, x - 2.0, 18.0, -2.05, 4, 6, 4, 0.0),
+        (20, 0, x - 1.5, 23.0, -12.0, 3, 1, 24, 0.0),
+        (20, 26, x - 1.5, 22.3, -14.0, 3, 1, 2, 0.0),
     ]
 
 
@@ -95,12 +78,12 @@ def snowboard_boxes(side):
     if side == 0:
         yaw = 90.0
         return [
-            (20, 0, -2.88, 23.0, -11.0, 5.76, 1, 22, yaw),   # 板身（宽 5.76 = 36 cm）
-            (90, 0, -2.88, 22.3, -13.0, 5.76, 1, 2, yaw),    # 板头
-            (90, 4, -2.88, 22.3, 11.0, 5.76, 1, 2, yaw),     # 板尾
+            (20, 0, -2.88, 23.0, -11.0, 5.76, 1, 22, yaw),
+            (90, 0, -2.88, 22.3, -13.0, 5.76, 1, 2, yaw),
+            (90, 4, -2.88, 22.3, 11.0, 5.76, 1, 2, yaw),
         ]
     x = 2.8 * side
-    return [(0, 0, x - 2.0, 18.0, -2.05, 4, 6, 4, 0.0)]  # 雪鞋
+    return [(0, 0, x - 2.0, 18.0, -2.05, 4, 6, 4, 0.0)]
 
 
 def rot_y(box, deg):
@@ -109,7 +92,6 @@ def rot_y(box, deg):
     quarter = int(round(deg / 90.0)) % 4
     u, v, mnx, mny, mnz, dx, dy, dz, _ = box
     for _ in range(quarter):
-        # 四个水平角点映射后取包围盒
         pts = [(mnx, mnz), (mnx + dx, mnz), (mnx + dx, mnz + dz), (mnx, mnz + dz)]
         rp = [(p[1], -p[0]) for p in pts]
         xs = [p[0] for p in rp]
@@ -133,7 +115,6 @@ def collect(board):
     return out
 
 
-# ----------------------------------------------------------------- UV 映射
 def entity_uv_faces(box):
     """实体模型自动布局：6 个面各自的「像素 UV 关于实体坐标」的线性函数。
 
@@ -145,22 +126,15 @@ def entity_uv_faces(box):
     u22, u3, u4 = u + 2 * dx + dz, u + dz + dx + dz, u + 2 * dz + 2 * dx
     v0, v1, v2 = v, v + dz, v + dz + dy
     return {
-        # 方块空间 UP ← 实体 min-y（视觉顶面）
         "up": (lambda ex, ey, ez: u1 + (ex - mnx), lambda ex, ey, ez: v1 - (ez - mnz)),
-        # 方块空间 DOWN ← 实体 max-y
         "down": (lambda ex, ey, ez: u2 + (ex - mnx), lambda ex, ey, ez: v1 - (ez - mnz)),
-        # 方块空间 EAST(+x) ← 实体 min-x（因为实体渲染 x 被翻转过）
         "east": (lambda ex, ey, ez: u1 - (ez - mnz), lambda ex, ey, ez: v1 + (ey - mny)),
-        # 方块空间 WEST(−x) ← 实体 max-x
         "west": (lambda ex, ey, ez: u2 + (ez - mnz), lambda ex, ey, ez: v1 + (ey - mny)),
-        # 方块空间 NORTH(−z) ← 实体 min-z
         "north": (lambda ex, ey, ez: u1 + (ex - mnx), lambda ex, ey, ez: v1 + (ey - mny)),
-        # 方块空间 SOUTH(+z) ← 实体 max-z
         "south": (lambda ex, ey, ez: u3 - (ex - mnx), lambda ex, ey, ez: v1 + (ey - mny)),
     }
 
 
-# 方块模型每个面的 uv 方向（defauLtFaceUV 的语义）：(u 轴, u 符号, v 轴, v 符号)
 FACE_AXES = {
     "up": ("x", +1, "z", +1),
     "down": ("x", +1, "z", -1),
@@ -194,8 +168,6 @@ def element_for_box(box, to_model):
             c[fixed] = next(iter(corners_entity[fixed].values()))
             return c
 
-        # uv 槽位：v0=(minU,minV) v1=(minU,maxV) v2=(maxU,maxV) v3=(maxU,minV)
-        # 其中 minU 在 u 轴的符号端：sign>0 取小端，sign<0 取大端
         u_lo, u_hi = (0, 1) if usgn > 0 else (1, 0)
         v_lo, v_hi = (0, 1) if vsgn > 0 else (1, 0)
         c_min = corner(u_lo, v_lo)     # (minU, minV)
@@ -207,7 +179,6 @@ def element_for_box(box, to_model):
 
         faces[name] = {"uv": uvjson(c_min) + uvjson(c_max), "texture": "#tex"}
 
-    # 方块空间的 from/to（取 8 个角点的包围盒）
     pts = [pt(mnx + (dx if i & 1 else 0), mny + (dy if i & 2 else 0), mnz + (dz if i & 4 else 0))
            for i in range(8)]
     frm = [round(min(p[k] for p in pts), 4) for k in range(3)]
@@ -249,7 +220,7 @@ def build_gui_model(board):
     <p>款式差异只有两行贴图，所以 6 款共用这一份（款式文件只写 parent + textures）。
     """
     boxes = collect(board)
-    to_block = lambda ex, ey, ez: (ex, 24.0 - ey, ez)   # 不做 x 镜像（与脚上视图的斜向一致）
+    to_block = lambda ex, ey, ez: (ex, 24.0 - ey, ez)
     rot = GUI_DISPLAY[board]["rotation"]
 
     def corners_of(b):
@@ -264,7 +235,6 @@ def build_gui_model(board):
     spun = [rot_vec(rot, p) for p in rel]
     spans = [max(p[k] for p in spun) - min(p[k] for p in spun) for k in range(3)]
     scale = 11.0 / max(spans)
-    # 旋转后的包围盒中心回到 (8,8,8)：把修正量放回「旋转前」的坐标里（offs 保持 8）
     pcen = [(max(p[k] for p in spun) + min(p[k] for p in spun)) / 2.0 for k in range(3)]
     fix = rot_vec([-rot[0], -rot[1], -rot[2]], (-pcen[0], -pcen[1], -pcen[2]))
     offs = [8.0, 8.0, 8.0]
@@ -273,7 +243,6 @@ def build_gui_model(board):
         p = to_block(ex, ey, ez)
         return tuple((p[k] - center[k] + fix[k]) * scale + offs[k] for k in range(3))
 
-    # 物品模型只能引用 textures/item/（entity/ 不进物品图集 → 图标紫黑缺失）
     tex = board_texture(board, BASE)
     return {
         "parent": "minecraft:item/handheld",
@@ -283,7 +252,6 @@ def build_gui_model(board):
     }
 
 
-# ------------------------------------------- 手上/地面模型（脚上几何、无鞋、原尺寸）
 def build_hand_model(board):
     """手（1/3 人称）与地面等上下文用：**脚上模型的原尺寸几何**，去掉雪鞋、不缩放。
 
@@ -327,7 +295,6 @@ def build_variant_model(base, board, variant):
     }
 
 
-# ----------------------------------------------------------------- 滑雪杖 GUI 模型
 def build_pole_gui():
     """滑雪杖：把手上那根真 3D 杖缩进一格（uv 照抄原模型，只改几何坐标）。"""
     src = json.load(open(os.path.join(MODELS, "ski_pole.json"), encoding="utf-8"))
@@ -367,7 +334,6 @@ def write_json(path, data):
 def main():
     dry = "--dry" in sys.argv
     for board in ("modern_ski", "snowboard"):
-        # 每个板种两个基模型（GUI 图标缩放版 / 手上原尺寸版），6 款共用
         gui_base = f"{board}_base_gui"
         hand_base = f"{board}_base_hand"
         if not dry:

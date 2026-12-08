@@ -1,8 +1,5 @@
-# 换行交给 Git 标准策略：文本文件统一以 LF 入库，检出按平台自动处理
 *          text=auto
 
-# Linux 启动脚本必须 LF
 /gradlew   text eol=lf
 
-# Windows 脚本用 CRLF
 *.bat      text eol=crlf
