@@ -28,16 +28,9 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
-/**
- * Fabric 1.20.1 入口：物品注册、两条 C2S 通道、服务端 tick / 断线 / 免伤 / 重生、创造页。
- *
- * <p>1.20.1 的网络是「{@link ResourceLocation} 通道 + 缓冲区」那一套，
- * 与 26.2 的自定义 payload 写法不同；收包一律转回主线程再动世界状态。
- */
 public class SkisFabric implements ModInitializer {
 	@Override
 	public void onInitialize() {
-		// 物品：先造实例 → 登记 → 交回共享代码
 		Item modernSki = ModItems.createModernSki();
 		Item snowboard = ModItems.createSnowboard();
 		Item skiPole = ModItems.createSkiPole();
@@ -46,7 +39,6 @@ public class SkisFabric implements ModInitializer {
 		Registry.register(BuiltInRegistries.ITEM, ModItems.SKI_POLE_KEY.location(), skiPole);
 		ModItems.bind(modernSki, snowboard, skiPole);
 
-		// 两个 C2S 通道
 		ServerPlayNetworking.registerGlobalReceiver(SkiFlip.CHANNEL, (server, player, handler, buf, sender) -> {
 			float angle = buf.readFloat();
 			server.execute(() -> SkiFlip.handle(player, angle));
@@ -60,7 +52,6 @@ public class SkisFabric implements ModInitializer {
 			server.execute(() -> SnowboardAxis.handle(player, yaw));
 		});
 
-		// 服务端 tick：起跳必须在 tick 开始前，物理在 tick 结束后
 		ServerTickEvents.START_SERVER_TICK.register(SkiGlide::onServerTickStart);
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			SkiGlide.onServerTickEnd(server);
@@ -68,7 +59,6 @@ public class SkisFabric implements ModInitializer {
 			SnowLanding.onServerTickEnd(server);
 		});
 
-		// 断线：四张按 id 记的表一起清
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
 			ServerPlayer player = handler.player;
 			SkiFlip.onDisconnect(player);
@@ -82,8 +72,6 @@ public class SkisFabric implements ModInitializer {
 		ServerPlayerEvents.AFTER_RESPAWN.register(
 				(newPlayer, oldPlayer, alive) -> SnowLanding.onRespawn(newPlayer, oldPlayer));
 
-		// 创造页「滑雪装备」：内容在 shared 的 ModCreativeTabs，这里只给 builder 工厂 + 注册 id。
-		// 1.20.1 的 Fabric 必须用 FabricItemGroup.builder()（它接管物品归组那条注册路径）。
 		CreativeModeTab tab = ModCreativeTabs.build(FabricItemGroup::builder);
 		Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB,
 				new ResourceLocation(Constants.MOD_ID, "ski"), tab);

@@ -20,12 +20,6 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 
-/**
- * Fabric 客户端入口（1.20.1）：tick / 连服、模型层、脚部外观、发包通道。
- *
- * <p>1.20.1 的 {@code ArmorRenderer} 是「矩阵 + 顶点缓冲」的即时渲染，
- * 与 26.2 的提交队列完全不同，所以脚部外观在这里适配一层。
- */
 public class SkisFabricClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
@@ -52,7 +46,6 @@ public class SkisFabricClient implements ClientModInitializer {
 		}
 	}
 
-	/** 把共享的 {@link BoardArmorRenderer} 适配成 1.20.1 的 {@code ArmorRenderer}（模型按需烘焙并缓存）。 */
 	private static final class BoardArmorAdapter implements ArmorRenderer {
 		private final SkisClient.BoardSpec spec;
 		private BoardArmorRenderer renderer;
