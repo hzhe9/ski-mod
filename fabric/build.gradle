@@ -48,9 +48,9 @@ dependencies {
 	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 }
 
-version = "${project.mod_version}-${project.minecraft_version}-fabric"
+version = "${project.minecraft_version}-fabric"
 base {
-	archivesName = 'skis'
+	archivesName = "ModernSkis_${project.mod_version}"
 }
 
 processResources {

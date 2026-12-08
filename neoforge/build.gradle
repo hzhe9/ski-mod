@@ -39,9 +39,9 @@ neoForge {
 	}
 }
 
-version = "${project.mod_version}-${project.minecraft_version}-neoforge"
+version = "${project.minecraft_version}-neoforge"
 base {
-	archivesName = 'skis'
+	archivesName = "ModernSkis_${project.mod_version}"
 }
 
 processResources {
